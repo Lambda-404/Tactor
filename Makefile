@@ -6,7 +6,6 @@ MAC_PRODUCT := VirtualTabletPad.app
 CONFIG ?= Release
 DERIVED ?= /tmp/VirtualTabletPadBuild
 UPLOADS ?= $(CURDIR)/build/vpad_uploads
-SIZE_MB ?= 1
 XCODEGEN ?= $(if $(shell command -v xcodegen 2>/dev/null),$(shell command -v xcodegen 2>/dev/null),$(error xcodegen is not installed. Please install it with 'brew install xcodegen'))
 
 IPAD_CONFIG ?= Debug
@@ -15,7 +14,7 @@ IPAD_PRODUCT := $(IPAD_DERIVED)/Build/Products/$(IPAD_CONFIG)-iphonesimulator/$(
 IPAD_DEVICE_DERIVED ?= /tmp/VirtualTabletPadiPadDevice
 IPAD_SIM ?=
 
-.PHONY: help generate test build run run-dev probe inspector ipad-build ipad-device-build ipad-install ipad-smoke latency-bench package-dmg clean
+.PHONY: help generate test build run run-dev inspector ipad-build ipad-device-build ipad-install ipad-smoke latency-bench package-dmg clean
 
 help:
 	@printf '%s\n' \
@@ -24,7 +23,6 @@ help:
 	  'make build            - build VirtualTabletPad and stage build/VirtualTabletPad.app' \
 	  'make run              - launch the staged Mac app (default ~/Downloads uploads)' \
 	  'make run-dev          - launch the Mac app with uploads in build/vpad_uploads' \
-	  'make probe            - run the dev probe against a running Mac host' \
 	  'make inspector        - build and run the Tablet Event Inspector tool' \
 	  'make ipad-build       - build VirtualTabletPad for the iOS Simulator' \
 	  'make ipad-device-build - compile-check VirtualTabletPad for a generic iOS device' \
@@ -61,10 +59,6 @@ run-dev: build
 	@xattr -cr build/$(MAC_PRODUCT) || true
 	mkdir -p "$(UPLOADS)"
 	open -n build/$(MAC_PRODUCT) --env VPAD_UPLOADS_DIR="$(UPLOADS)"
-
-probe:
-	python3 Tools/vpad_probe.py --host 127.0.0.1 \
-	  --uploads "$(UPLOADS)" --size-mb $(SIZE_MB)
 
 inspector:
 	mkdir -p build

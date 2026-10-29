@@ -1,13 +1,13 @@
 # VirtualTabletPad — macOS Host + iPad Client
 
-<img src="docs/app-icon.png" width="128" alt="VirtualTabletPad app icon">
+<img src="../app-icon.png" width="128" alt="VirtualTabletPad app icon">
 
-Full implementation of [`AGENT_PLAN.md`](AGENT_PLAN.md): an encrypted Apple Pencil
+Full implementation of [`AGENT_PLAN.md`](../plans/AGENT_PLAN.md): an encrypted Apple Pencil
 graphics tablet and virtual trackpad that turns an iPad into an input device for a Mac.
 
 <p>
-<img src="docs/ipad-simulator.png" width="58%" alt="iPadOS 27 Simulator (iPad Pro 13-inch M5) running the Liquid Glass workspace">
-<img src="docs/settings-merged.png" width="40%" alt="Unified Settings center (Pencil tab)">
+<img src="../ipad-simulator.png" width="58%" alt="iPadOS 27 Simulator (iPad Pro 13-inch M5) running the Liquid Glass workspace">
+<img src="../settings-merged.png" width="40%" alt="Unified Settings center (Pencil tab)">
 </p>
 
 The iPadOS 26+ workspace is a **graphics-tablet slab** under a **Touch Bar-style top
@@ -27,7 +27,7 @@ the legacy HStack layout as a fallback.
 The user-facing app name is **VirtualTabletPad** on both platforms (`PRODUCT_NAME`,
 `CFBundleName` and `CFBundleDisplayName`). The Xcode target names remain `MacHost`
 and `iPadClient`, and the app icon in both asset catalogs is generated from
-[`virtual_tablet_pad_icon.svg`](virtual_tablet_pad_icon.svg).
+[`virtual_tablet_pad_icon.svg`](../virtual_tablet_pad_icon.svg).
 
 ## What is included
 
@@ -239,9 +239,9 @@ Other wired options still work through the same screen:
 1. **iPad Personal Hotspot over USB** — USB hotspot link, cellular plan required.
 2. **USB-C Ethernet adapters** — both devices on the same wired network.
 
-![Cable / direct IP connection settings](docs/connection-sheet.png)
+![Cable / direct IP connection settings](../connection-sheet.png)
 
-![Direct mode connected without Bonjour](docs/ipad-liquid-direct.png)
+![Direct mode connected without Bonjour](../ipad-liquid-direct.png)
 
 DEBUG builds also accept `VPAD_DIRECT_HOST` for headless direct-mode smoke tests:
 
@@ -260,7 +260,7 @@ xcrun devicectl device process launch --device "$UDID" \
 4. The iPad stores the Mac name/address, switches to **Cable-Direct IP**, and
    reconnects to the same host on later launches.
 
-![Pair iPad QR](docs/pairing-qr.png)
+![Pair iPad QR](../pairing-qr.png)
 
 The QR carries endpoint metadata only. The session uses the existing X25519 + HKDF +
 AES-GCM-256 handshake. Full TLS certificate pinning / a signed pairing identity is
@@ -324,11 +324,11 @@ Touchpad and Tools sheets:
 - **Connection** — Automatic / USB Cable / Cable-Direct IP, status, errors.
 - **About**.
 
-![F-keys and modifiers drop in above the software keyboard](docs/keyboard-layout.png)
+![F-keys and modifiers drop in above the software keyboard](../keyboard-layout.png)
 
-![Function Pad](docs/function-pad.png)
+![Function Pad](../function-pad.png)
 
-![Unified Settings](docs/settings-merged.png)
+![Unified Settings](../settings-merged.png)
 
 ## Touchpad feel settings
 
@@ -347,9 +347,9 @@ reconnect. The defaults match the Balanced preset: `1.08×` pointer speed,
 `1.25×` acceleration, `0.95×` slow precision, `0.85×` jitter filter, `0.45×`
 smoothing, `0.02×` stop smoothing, `80%` scroll sensitivity.
 
-![Touchpad Settings — presets and motion curve](docs/touchpad-settings-top.png)
+![Touchpad Settings — presets and motion curve](../touchpad-settings-top.png)
 
-![Touchpad Settings — feel, scroll and appearance](docs/touchpad-settings.png)
+![Touchpad Settings — feel, scroll and appearance](../touchpad-settings.png)
 
 ## Pencil feel settings
 

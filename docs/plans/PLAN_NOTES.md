@@ -1,6 +1,6 @@
 # VirtualTabletPad: Plan Notes & Baseline Audit (Task 0.1)
 
-Documenting the initial state of the codebase, baseline test and build results, architectural details, packet layouts, security posture, and reconciliation of assumptions in `IMPROVEMENT_PLAN.md` against actual implementation.
+Documenting the initial state of the codebase, baseline test and build results, architectural details, packet layouts, security posture, and reconciliation of assumptions in [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md) against actual implementation.
 
 ---
 
@@ -29,7 +29,7 @@ The baseline build and test suite were verified on macOS 14+ / Darwin arm64 with
 
 ## 2. Actual Repository Layout vs. Section 0 Assumptions
 
-The initial assumption in Section 0 of `IMPROVEMENT_PLAN.md` listed a simplified set of files. The actual repository contains additional components:
+The initial assumption in Section 0 of [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md) listed a simplified set of files. The actual repository contains additional components:
 
 ### `Packages/VPadProtocol/`
 - `Package.swift`: Swift Package Manager manifest targeting macOS 14.0+ and iOS 17.5+ (Swift 5.10 / Swift 6 mode).
@@ -202,7 +202,7 @@ Verified in `Packages/VPadProtocol/Tests/VPadProtocolTests/VPadPacketTests.swift
 
 ---
 
-## 7. Assumptions in `IMPROVEMENT_PLAN.md` vs. Reality
+## 7. Assumptions in [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md) vs. Reality
 
 | Topic | Plan Assumption | Codebase Reality | Action in Subsequent Tasks |
 |---|---|---|---|

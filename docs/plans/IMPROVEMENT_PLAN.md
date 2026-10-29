@@ -2,7 +2,7 @@
 
 > Put this file in the repo root (or `docs/`) and tell your agent:
 > **"Read IMPROVEMENT_PLAN.md. Do Task 0.1 first, then continue in order. Stop at every `HUMAN CHECKPOINT`."**
-> The repo already has an `AGENT_PLAN.md`; read it too and reconcile (do not delete it without asking).
+> The repo already has an [`AGENT_PLAN.md`](AGENT_PLAN.md); read it too and reconcile (do not delete it without asking).
 
 ## 0. Context
 
@@ -13,7 +13,7 @@ VirtualTabletPad turns an iPad into an Apple Pencil graphics tablet and multi-to
 - `iPadClient/`: iPadOS app. `CanvasView` (240 Hz capture), `UDPClient`, `LiquidGlassWorkspace`, `TouchpadSettingsView`.
 - Tooling: XcodeGen (`project.yml`), Swift 6 with strict concurrency, `Makefile` targets `test`, `build`, `run-dev`.
 
-This plan was written from the README, not the source. **Task 0.1 verifies the assumptions.** Where a file name or behavior below differs from reality, trust the code and note the difference in `docs/PLAN_NOTES.md`.
+This plan was written from the README, not the source. **Task 0.1 verifies the assumptions.** Where a file name or behavior below differs from reality, trust the code and note the difference in [`PLAN_NOTES.md`](PLAN_NOTES.md).
 
 ## 1. Working agreement (applies to every task)
 
@@ -36,9 +36,9 @@ This plan was written from the README, not the source. **Task 0.1 verifies the a
 
 ### Task 0.1: Baseline audit (do this first)
 - Run `make test`, `make build`. Record results.
-- Read the files listed in section 0. Write `docs/PLAN_NOTES.md` covering: actual file layout, how `VPadPacket` is laid out (field offsets), how pairing and encryption currently work, how `UDPServer` handles unknown senders, what `EventInjector` currently posts.
+- Read the files listed in section 0. Write [`PLAN_NOTES.md`](PLAN_NOTES.md) covering: actual file layout, how `VPadPacket` is laid out (field offsets), how pairing and encryption currently work, how `UDPServer` handles unknown senders, what `EventInjector` currently posts.
 - List every place this plan's assumptions are wrong.
-- **Done when:** `docs/PLAN_NOTES.md` exists and tests/build status is recorded. No source changes.
+- **Done when:** [`PLAN_NOTES.md`](PLAN_NOTES.md) exists and tests/build status is recorded. No source changes.
 
 ### Task 0.2: CI
 - Add `.github/workflows/ci.yml`: on push and PR, macOS runner, install XcodeGen, run `make test` and `make build`. Cache SwiftPM.
@@ -197,7 +197,7 @@ Each feature gets its own branch and settings UI, with settings stored in a `Cod
 
 | Task | Status | PR/Branch | Notes |
 |------|--------|-----------|-------|
-| 0.1  | done   | agent/0.1-baseline-audit | Baseline audit complete; docs/PLAN_NOTES.md created |
+| 0.1  | done   | agent/0.1-baseline-audit | Baseline audit complete; docs/plans/PLAN_NOTES.md created |
 | 0.2  | done   | agent/0.2-ci | GitHub Actions CI workflow added (.github/workflows/ci.yml) |
 | 0.3  | done   | agent/0.3-lint-and-contrib | Added .swiftlint.yml, CONTRIBUTING.md, and bug_report.yml |
 | 1.1  | done   | agent/1.1-threat-model | Threat model documented in docs/security.md |

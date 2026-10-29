@@ -11,3 +11,4 @@ DerivedData/
 .swiftpm/
 __pycache__/
 *.pyc
+VirtualTabletPad.xcodeproj/

@@ -225,13 +225,18 @@ make run-dev
 ### 2. Deploy to iPad
 
 #### Option A: Xcode Deployment (Recommended)
-1. Open `VirtualTabletPad.xcodeproj`.
-2. Select the `iPadClient` scheme.
-3. In `Signing & Capabilities`, choose your Apple Development Team (free personal accounts supported).
-4. Connect your iPad, select it as destination, and press **Run**.
+1. Run `make generate` to generate `VirtualTabletPad.xcodeproj` via XcodeGen (if not generated already).
+2. Open `VirtualTabletPad.xcodeproj`.
+3. Select the `iPadClient` scheme.
+4. In `Signing & Capabilities`, choose your Apple Development Team (free personal accounts supported).
+5. Connect your iPad, select it as destination, and press **Run**.
 
 #### Option B: Command Line Deployment
+If `VirtualTabletPad.xcodeproj` has not been generated yet, run `make generate` first:
+
 ```bash
+make generate
+
 UDID=<your-iPad-UDID>
 TEAM=<your-Apple-Development-Team-ID>
 

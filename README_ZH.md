@@ -225,13 +225,18 @@ make run-dev
 ### 2. 部署到 iPad
 
 #### 方式 A：通过 Xcode 安装（推荐）
-1. 双击打开 `VirtualTabletPad.xcodeproj`。
-2. 在 Target 中选择 `iPadClient`。
-3. 在 `Signing & Capabilities` 中选定你的 Apple 开发者账号（个人免费签名亦可）。
-4. 连接 iPad，在顶部设备栏选择该 iPad，点击 **Run** 即可部署。
+1. 运行 `make generate` 通过 XcodeGen 生成 `VirtualTabletPad.xcodeproj` 工程文件（若尚未生成）。
+2. 双击打开 `VirtualTabletPad.xcodeproj`。
+3. 在 Target 中选择 `iPadClient`。
+4. 在 `Signing & Capabilities` 中选定你的 Apple 开发者账号（个人免费签名亦可）。
+5. 连接 iPad，在顶部设备栏选择该 iPad，点击 **Run** 即可部署。
 
 #### 方式 B：通过命令行部署
+若尚未生成工程文件，请先执行 `make generate`：
+
 ```bash
+make generate
+
 UDID=<你的-iPad-UDID>
 TEAM=<你的-Apple-Team-ID>
 

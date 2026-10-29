@@ -7,7 +7,7 @@ CONFIG ?= Release
 DERIVED ?= /tmp/VirtualTabletPadBuild
 UPLOADS ?= $(CURDIR)/build/vpad_uploads
 SIZE_MB ?= 1
-XCODEGEN ?= $(shell command -v xcodegen 2>/dev/null || echo .tools/xcodegen/xcodegen/bin/xcodegen)
+XCODEGEN ?= $(if $(shell command -v xcodegen 2>/dev/null),$(shell command -v xcodegen 2>/dev/null),$(error xcodegen is not installed. Please install it with 'brew install xcodegen'))
 
 IPAD_CONFIG ?= Debug
 IPAD_DERIVED ?= /tmp/VirtualTabletPadiPad

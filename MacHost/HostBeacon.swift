@@ -75,11 +75,28 @@ final class HostBeacon: @unchecked Sendable {
             destination.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             destination.sin_family = sa_family_t(AF_INET)
             destination.sin_port = port.bigEndian
-            destination.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
+            if (flags & IFF_BROADCAST) != 0,
+               let dst = interface.ifa_dstaddr,
+               dst.pointee.sa_family == UInt8(AF_INET) {
+                destination.sin_addr = dst.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    $0.pointee.sin_addr
+                }
+            } else if let netmask = interface.ifa_netmask,
+                      netmask.pointee.sa_family == UInt8(AF_INET) {
+                let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    $0.pointee.sin_addr.s_addr
+                }
+                let mask = netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    $0.pointee.sin_addr.s_addr
+                }
+                destination.sin_addr = in_addr(s_addr: (ip & mask) | ~mask)
+            } else {
+                destination.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
+            }
 
             payload.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress else { return }
-                _ = withUnsafePointer(to: &destination) { sockaddrPointer in
+                let sent = withUnsafePointer(to: &destination) { sockaddrPointer in
                     sockaddrPointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { addressPointer in
                         sendto(
                             fd,
@@ -90,6 +107,11 @@ final class HostBeacon: @unchecked Sendable {
                             socklen_t(MemoryLayout<sockaddr_in>.size)
                         )
                     }
+                }
+                if sent < 0 {
+                    let err = errno
+                    let ifName = String(cString: interface.ifa_name)
+                    log.debug("beacon sendto failed on \(ifName, privacy: .public): errno=\(err, privacy: .public)")
                 }
             }
 

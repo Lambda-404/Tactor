@@ -167,8 +167,12 @@ final class TCPFileClient: @unchecked Sendable {
         guard isStarted, transportMode == .usb, usbListener == nil else { return }
         guard let port = NWEndpoint.Port(rawValue: 8890) else { return }
         do {
-            let parameters = makeTCPParameters()
-            parameters.requiredInterfaceType = .loopback
+            let tcpOptions = NWProtocolTCP.Options()
+            tcpOptions.noDelay = true
+            tcpOptions.enableKeepalive = true
+            tcpOptions.keepaliveIdle = 5
+            let parameters = NWParameters(tls: nil, tcp: tcpOptions)
+            parameters.includePeerToPeer = false
             let listener = try NWListener(using: parameters, on: port)
             listener.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
@@ -177,14 +181,26 @@ final class TCPFileClient: @unchecked Sendable {
                 }
             }
             listener.stateUpdateHandler = { [weak self] state in
-                if case .failed(let error) = state {
-                    self?.log.error("USB listener failed: \(error.localizedDescription, privacy: .public)")
-                    self?.scheduleUSBListenerRestart()
+                guard let self else { return }
+                switch state {
+                case .failed(let error):
+                    self.log.error("USB listener failed: \(error.localizedDescription, privacy: .public)")
+                    if self.usbListener === listener {
+                        self.usbListener?.cancel()
+                        self.usbListener = nil
+                    }
+                    self.scheduleUSBListenerRestart()
+                case .cancelled:
+                    if self.usbListener === listener {
+                        self.usbListener = nil
+                    }
+                default:
+                    break
                 }
             }
             listener.start(queue: queue)
             usbListener = listener
-            log.info("USB listener ready on loopback tcp/8890")
+            log.info("USB listener ready on tcp/8890")
         } catch {
             emit(.error("USB listener failed: \(error.localizedDescription)"))
             scheduleUSBListenerRestart()

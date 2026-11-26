@@ -29,10 +29,7 @@ final class LinkDiscovery: @unchecked Sendable {
             guard let self else { return }
             self.source?.cancel()
             self.source = nil
-            if self.socketFD >= 0 {
-                close(self.socketFD)
-                self.socketFD = -1
-            }
+            self.socketFD = -1
         }
     }
 

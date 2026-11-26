@@ -647,9 +647,21 @@ final class TCPFileClient: @unchecked Sendable {
         uploadName = name
         uploadLock.unlock()
 
+        var headerSent = false
+        final class UploadSendState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failed = false
+            func markFailed() { lock.withLock { failed = true } }
+            var isFailed: Bool { lock.withLock { failed } }
+        }
+        let sendState = UploadSendState()
+
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey])
             let size = UInt64(values.fileSize ?? 0)
+            guard size > 0 else {
+                throw NSError(domain: "VPad", code: 6, userInfo: [NSLocalizedDescriptionKey: "Cannot upload an empty (0-byte) file"])
+            }
             guard let handle = try? FileHandle(forReadingFrom: url) else {
                 throw NSError(domain: "VPad", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot open file"])
             }
@@ -661,15 +673,22 @@ final class TCPFileClient: @unchecked Sendable {
 
             let inFlight = DispatchSemaphore(value: 4)
             inFlight.wait()
-            sendFileFrame(type: .fileHeader, body: headerBody) {
+            sendFileFrame(type: .fileHeader, body: headerBody) { ok in
+                if !ok {
+                    sendState.markFailed()
+                }
                 inFlight.signal()
             }
+            headerSent = true
 
             var hasher = SHA256()
             var sent: UInt64 = 0
             emit(.fileProgress(name: name, progress: 0))
 
             while true {
+                if sendState.isFailed {
+                    throw NSError(domain: "VPad", code: 7, userInfo: [NSLocalizedDescriptionKey: "Connection lost while uploading"])
+                }
                 let data = try handle.read(upToCount: VPadConstants.fileChunkSize) ?? Data()
                 if data.isEmpty { break }
                 hasher.update(data: data)
@@ -677,22 +696,31 @@ final class TCPFileClient: @unchecked Sendable {
                     throw NSError(domain: "VPad", code: 3, userInfo: [NSLocalizedDescriptionKey: "Chunk too large"])
                 }
                 inFlight.wait()
-                sendFileFrame(type: .fileChunk, body: chunkBody) {
+                sendFileFrame(type: .fileChunk, body: chunkBody) { ok in
+                    if !ok {
+                        sendState.markFailed()
+                    }
                     inFlight.signal()
                 }
                 sent += UInt64(data.count)
-                let progress = size == 0 ? 1 : Double(sent) / Double(size)
+                let progress = Double(sent) / Double(size)
                 emit(.fileProgress(name: name, progress: progress))
             }
 
             guard sent == size else {
                 throw NSError(domain: "VPad", code: 4, userInfo: [NSLocalizedDescriptionKey: "File size changed while uploading"])
             }
+            if sendState.isFailed {
+                throw NSError(domain: "VPad", code: 7, userInfo: [NSLocalizedDescriptionKey: "Connection lost while uploading"])
+            }
             guard let trailerBody = FileTrailerPayload(sha256: Data(hasher.finalize())).encoded() else {
                 throw NSError(domain: "VPad", code: 5, userInfo: [NSLocalizedDescriptionKey: "Invalid trailer"])
             }
             inFlight.wait()
-            sendFileFrame(type: .fileTrailer, body: trailerBody) {
+            sendFileFrame(type: .fileTrailer, body: trailerBody) { ok in
+                if !ok {
+                    sendState.markFailed()
+                }
                 inFlight.signal()
             }
 
@@ -705,6 +733,7 @@ final class TCPFileClient: @unchecked Sendable {
                 return
             }
             if semaphore.wait(timeout: .now() + 30) == .timedOut {
+                sendFileFrame(type: .fileAbort, body: Data()) { _ in }
                 uploadLock.lock()
                 uploadSemaphore = nil
                 uploadStatus = nil
@@ -727,6 +756,9 @@ final class TCPFileClient: @unchecked Sendable {
                 emit(.error("Missing FILE_STATUS for \(name)"))
             }
         } catch {
+            if headerSent {
+                sendFileFrame(type: .fileAbort, body: Data()) { _ in }
+            }
             uploadLock.lock()
             uploadSemaphore = nil
             uploadStatus = nil
@@ -739,11 +771,9 @@ final class TCPFileClient: @unchecked Sendable {
     private func sendFileFrame(
         type: FrameType,
         body: Data,
-        completion: @escaping @Sendable () -> Void
+        completion: @escaping @Sendable (Bool) -> Void
     ) {
-        sendFrame(type: type, body: body, encrypted: true) { _ in
-            completion()
-        }
+        sendFrame(type: type, body: body, encrypted: true, completion: completion)
     }
 
     private func handleFileStatus(_ body: Data) {

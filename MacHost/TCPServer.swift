@@ -33,14 +33,16 @@ private final class TCPControlConnection: @unchecked Sendable {
         self.server = server
         self.connection = connection
         self.queue = queue
-        self.fileReceiver = FileReceiver(confirmationHandler: { fileName, fileSize in
+        self.fileReceiver = FileReceiver(confirmationHandler: { [weak server] fileName, fileSize in
             #if DEBUG
             if ProcessInfo.processInfo.environment["VPAD_AUTO_ACCEPT_FILES"] == "1" ||
                ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
                 return true
             }
             #endif
+            if server?.isStopping == true { return false }
             return DispatchQueue.main.sync {
+                if server?.isStopping == true { return false }
                 let alert = NSAlert()
                 alert.messageText = "Accept Incoming File?"
                 let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file)
@@ -444,23 +446,35 @@ final class TCPServer: @unchecked Sendable {
     private let log = Logger(subsystem: "com.vpad.MacHost", category: "tcp")
     private var listener: NWListener?
     private var isStarted = false
+    private let stopLock = NSLock()
+    private var _isStopping = false
     fileprivate var activeConnection: TCPControlConnection?
+
+    fileprivate var isStopping: Bool {
+        stopLock.withLock { _isStopping }
+    }
 
     private init() {
         queue.setSpecific(key: queueKey, value: ())
     }
 
     func start() {
+        stopLock.withLock { _isStopping = false }
         queue.async { [weak self] in
             self?.startLocked()
         }
     }
 
-    /// Synchronous so application termination flushes file cleanup and input
-    /// release before the process exits.
+    /// Synchronous on background queues; non-blocking on the main thread so
+    /// termination cannot deadlock if `confirmationHandler` is awaiting `main.sync`.
     func stop() {
+        stopLock.withLock { _isStopping = true }
         if DispatchQueue.getSpecific(key: queueKey) != nil {
             stopLocked()
+        } else if Thread.isMainThread {
+            queue.async { [weak self] in
+                self?.stopLocked()
+            }
         } else {
             queue.sync { stopLocked() }
         }

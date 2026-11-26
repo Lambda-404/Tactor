@@ -195,6 +195,43 @@ final class CryptoManagerTests: XCTestCase {
         XCTAssertEqual(client.openTCP(hostTCP), Data("host".utf8))
     }
 
+    func testV2TamperedHighSeqDoesNotPoisonReplayWindow() throws {
+        let clientIdentity = IdentityKey()
+        let serverIdentity = IdentityKey()
+        let (clientHello, clientState) = try VPadHandshake.initiateClient(clientIdentity: clientIdentity)
+        let (serverAck, hostSessionKeys) = try VPadHandshake.respondServer(
+            clientPayload: clientHello,
+            serverIdentity: serverIdentity,
+            allowedClientIdentities: [clientIdentity.publicKeyData],
+            sessionID: 0x12345678
+        )
+        let clientSessionKeys = try VPadHandshake.completeClient(
+            state: clientState,
+            ackPayload: serverAck,
+            pinnedServerIdentity: serverIdentity.publicKeyData
+        )
+
+        let hostSession = SessionCrypto(session: hostSessionKeys, role: .host)
+        let clientSession = SessionCrypto(session: clientSessionKeys, role: .client)
+
+        let pkt0 = VPadPacket.trackpadMove(dx: 1, dy: 2)
+        let env0 = try XCTUnwrap(clientSession.sealUDP(pkt0))
+        XCTAssertEqual(hostSession.openUDP(env0), pkt0)
+
+        // Forge an unauthenticated packet with the matching sessionID and seq = UInt64.max
+        var forged = Data(repeating: 0xAA, count: VPadConstants.udpEnvelopeSize)
+        forged.replaceSubrange(0..<4, with: env0.prefix(4))
+        var maxSeqBE = UInt64.max.bigEndian
+        withUnsafeBytes(of: &maxSeqBE) { forged.replaceSubrange(4..<12, with: $0) }
+        XCTAssertNil(hostSession.openUDP(forged))
+
+        // Legitimate packet seq=1 must still be accepted
+        let pkt1 = VPadPacket.trackpadMove(dx: 3, dy: 4)
+        let env1 = try XCTUnwrap(clientSession.sealUDP(pkt1))
+        XCTAssertEqual(hostSession.openUDP(env1), pkt1)
+        XCTAssertEqual(hostSession.highestSequenceNumber, 1)
+    }
+
     // MARK: - Helpers
 
     private func rawBytes(_ key: SymmetricKey) -> Data {

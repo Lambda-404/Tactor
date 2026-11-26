@@ -437,4 +437,20 @@ final class EventInjectorTests: XCTestCase {
         XCTAssertFalse(fired)
         XCTAssertEqual(poster.count, countBefore)
     }
+
+    func testPingPacketDoesNotCorruptModifiersOrSpacebar() {
+        let cmdMove = VPadPacket.trackpadMove(dx: 1, dy: 0, modifiers: ModifierMask.command.rawValue)
+        injector.inject(cmdMove)
+        XCTAssertEqual(injector.modifiersHeld, ModifierMask.command.rawValue)
+        XCTAssertFalse(injector.spacebarHeld)
+
+        // Ping reuses `modifiers` for `pingId`; id == 0x0040 overlaps ModifierMask.space.
+        let ping = VPadPacket.ping(timestamp: 123456, id: ModifierMask.space.rawValue)
+        let countBefore = poster.count
+        injector.inject(ping)
+
+        XCTAssertEqual(injector.modifiersHeld, ModifierMask.command.rawValue)
+        XCTAssertFalse(injector.spacebarHeld)
+        XCTAssertEqual(poster.count, countBefore)
+    }
 }

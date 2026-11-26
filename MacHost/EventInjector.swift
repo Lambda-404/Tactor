@@ -19,6 +19,7 @@ final class EventInjector: @unchecked Sendable {
     private let pointerLocationProvider: @Sendable () -> CGPoint
     private let warpCursorHandler: @Sendable (CGPoint) -> Void
     private let macroQueue = DispatchQueue(label: "com.vpad.macro", qos: .utility)
+    private let stateLock = NSRecursiveLock()
     private let isDryRun: Bool
 
     private var isSpacebarHeld = false
@@ -30,7 +31,19 @@ final class EventInjector: @unchecked Sendable {
     private var keyboardDown: [CGKeyCode: CGEventFlags] = [:]
     private var didWakeDisplay = false
     var watchdog: HostWatchdog!
-    var areaMapping: AreaMappingConfiguration = AreaMappingConfiguration()
+    private var _areaMapping: AreaMappingConfiguration = AreaMappingConfiguration()
+    var areaMapping: AreaMappingConfiguration {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _areaMapping
+        }
+        set {
+            stateLock.lock()
+            _areaMapping = newValue
+            stateLock.unlock()
+        }
+    }
 
     init(
         poster: any EventPosting = DefaultEventPoster(),
@@ -86,11 +99,26 @@ final class EventInjector: @unchecked Sendable {
 
     func inject(_ packet: VPadPacket) {
         watchdog.packetReceived()
-        defer {
-            watchdog.armIfNeeded(hasHeldState: hasHeldState)
-        }
+        let heldAfter: Bool = {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            injectLocked(packet)
+            return hasHeldStateLocked
+        }()
+        watchdog.armIfNeeded(hasHeldState: heldAfter)
+    }
 
+    private func injectLocked(_ packet: VPadPacket) {
         guard let type = EventType(rawValue: packet.type) else { return }
+
+        // Control-plane packets reuse payload fields (e.g. `modifiers` for `pingId`)
+        // and must never mutate modifier or spacebar state.
+        switch type {
+        case .hostAck, .ping, .pong:
+            return
+        default:
+            break
+        }
 
         // `0x40` reuses `modifiers` for the GestureID, not modifier bits.
         let usesModifierBits = type != .customGesture
@@ -143,22 +171,25 @@ final class EventInjector: @unchecked Sendable {
         case .heartbeat:
             reconcile(with: packet)
         case .hostAck, .ping, .pong:
-            // Control plane packets are processed at the network layer and never injected as OS events.
             break
         }
     }
 
     // MARK: - Testing inspections
 
-    var stylusDown: Bool { isStylusDown }
-    var stylusInProximity: Bool { isStylusInProximity }
-    var leftMouseDown: Bool { isLeftMouseDown }
-    var rightMouseDown: Bool { isRightMouseDown }
-    var spacebarHeld: Bool { isSpacebarHeld }
-    var modifiersHeld: UInt16 { currentModifiers }
-    var hasActiveKeys: Bool { !keyboardDown.isEmpty }
+    var stylusDown: Bool { stateLock.withLock { isStylusDown } }
+    var stylusInProximity: Bool { stateLock.withLock { isStylusInProximity } }
+    var leftMouseDown: Bool { stateLock.withLock { isLeftMouseDown } }
+    var rightMouseDown: Bool { stateLock.withLock { isRightMouseDown } }
+    var spacebarHeld: Bool { stateLock.withLock { isSpacebarHeld } }
+    var modifiersHeld: UInt16 { stateLock.withLock { currentModifiers } }
+    var hasActiveKeys: Bool { stateLock.withLock { !keyboardDown.isEmpty } }
 
     var hasHeldState: Bool {
+        stateLock.withLock { hasHeldStateLocked }
+    }
+
+    private var hasHeldStateLocked: Bool {
         isLeftMouseDown ||
         isRightMouseDown ||
         isStylusDown ||
@@ -249,44 +280,46 @@ final class EventInjector: @unchecked Sendable {
 
     /// Releases Space, mouse buttons, held modifiers, and all tracked keyboard keys.
     func releaseAll() {
-        if isDryRun {
-            logDryRun("RELEASE_ALL")
-        }
-        releaseAllKeys()
-        if isSpacebarHeld {
-            isSpacebarHeld = false
-            postKey(CGKeyCode(VPadKeycode.space), flags: [], down: false)
-        }
-        if (currentModifiers & ModifierMask.command.rawValue) != 0 {
-            postKey(CGKeyCode(VPadKeycode.command), flags: [], down: false)
-        }
-        if (currentModifiers & ModifierMask.shift.rawValue) != 0 {
-            postKey(CGKeyCode(VPadKeycode.shift), flags: [], down: false)
-        }
-        if (currentModifiers & ModifierMask.option.rawValue) != 0 {
-            postKey(CGKeyCode(VPadKeycode.option), flags: [], down: false)
-        }
-        if (currentModifiers & ModifierMask.control.rawValue) != 0 {
-            postKey(CGKeyCode(VPadKeycode.control), flags: [], down: false)
-        }
-        currentModifiers = 0
+        stateLock.withLock {
+            if isDryRun {
+                logDryRun("RELEASE_ALL")
+            }
+            releaseAllKeys()
+            if isSpacebarHeld {
+                isSpacebarHeld = false
+                postKey(CGKeyCode(VPadKeycode.space), flags: [], down: false)
+            }
+            if (currentModifiers & ModifierMask.command.rawValue) != 0 {
+                postKey(CGKeyCode(VPadKeycode.command), flags: [], down: false)
+            }
+            if (currentModifiers & ModifierMask.shift.rawValue) != 0 {
+                postKey(CGKeyCode(VPadKeycode.shift), flags: [], down: false)
+            }
+            if (currentModifiers & ModifierMask.option.rawValue) != 0 {
+                postKey(CGKeyCode(VPadKeycode.option), flags: [], down: false)
+            }
+            if (currentModifiers & ModifierMask.control.rawValue) != 0 {
+                postKey(CGKeyCode(VPadKeycode.control), flags: [], down: false)
+            }
+            currentModifiers = 0
 
-        let location = currentPointerLocation()
-        if isLeftMouseDown {
-            isLeftMouseDown = false
-            postMouse(.leftMouseUp, at: location, button: .left, flags: [])
-        }
-        if isRightMouseDown {
-            isRightMouseDown = false
-            postMouse(.rightMouseUp, at: location, button: .right, flags: [])
-        }
-        if isStylusDown {
-            isStylusDown = false
-            postMouse(.leftMouseUp, at: location, button: .left, flags: [])
-        }
-        if isStylusInProximity {
-            isStylusInProximity = false
-            postProximity(entering: false, flags: [])
+            let location = currentPointerLocation()
+            if isLeftMouseDown {
+                isLeftMouseDown = false
+                postMouse(.leftMouseUp, at: location, button: .left, flags: [])
+            }
+            if isRightMouseDown {
+                isRightMouseDown = false
+                postMouse(.rightMouseUp, at: location, button: .right, flags: [])
+            }
+            if isStylusDown {
+                isStylusDown = false
+                postMouse(.leftMouseUp, at: location, button: .left, flags: [])
+            }
+            if isStylusInProximity {
+                isStylusInProximity = false
+                postProximity(entering: false, flags: [])
+            }
         }
         watchdog.armIfNeeded(hasHeldState: false)
     }

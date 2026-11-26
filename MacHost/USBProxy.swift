@@ -13,6 +13,8 @@ final class USBProxy: @unchecked Sendable {
     private let lock = NSLock()
     private var thread: Thread?
     private var running = false
+    private var activeLocalFD: Int32 = -1
+    private var activeUSBFD: Int32 = -1
     private let devicePort: UInt16 = 8890
     private let localHost = "127.0.0.1"
     private let localPort: UInt16 = 8889
@@ -39,7 +41,11 @@ final class USBProxy: @unchecked Sendable {
     func stop() {
         lock.lock()
         running = false
+        let localFD = activeLocalFD
+        let usbFD = activeUSBFD
         lock.unlock()
+        if localFD >= 0 { shutdown(localFD, SHUT_RDWR) }
+        if usbFD >= 0 { shutdown(usbFD, SHUT_RDWR) }
     }
 
     private func runLoop() {
@@ -75,8 +81,21 @@ final class USBProxy: @unchecked Sendable {
 
         setNoSigPipe(local)
         setNoSigPipe(usb)
-        log.info("USB bridge connected to iPad interface")
-        pump(local, usb)
+        lock.lock()
+        activeLocalFD = local
+        activeUSBFD = usb
+        let stillRunning = running
+        lock.unlock()
+
+        if stillRunning {
+            log.info("USB bridge connected to iPad interface")
+            pump(local, usb)
+        }
+
+        lock.lock()
+        activeLocalFD = -1
+        activeUSBFD = -1
+        lock.unlock()
         close(local)
         close(usb)
         log.info("USB bridge closed")

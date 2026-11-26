@@ -25,6 +25,25 @@ public struct ReplayWindow: Sendable, Equatable {
         return highest >= Self.rekeyThreshold
     }
 
+    /// Tests whether a sequence number is acceptable without mutating the window.
+    public func canAccept(_ seq: UInt64) -> Bool {
+        guard let highest = highestSeq else {
+            return true
+        }
+        if seq > highest {
+            return true
+        }
+        let diff = highest - seq
+        if diff >= Self.windowSize {
+            return false
+        }
+        if diff < 64 {
+            return (bitmap0 & (UInt64(1) << Int(diff))) == 0
+        } else {
+            return (bitmap1 & (UInt64(1) << Int(diff - 64))) == 0
+        }
+    }
+
     /// Tests whether a sequence number is acceptable, and if so, advances the window.
     ///
     /// - Parameter seq: The incoming sequence number.

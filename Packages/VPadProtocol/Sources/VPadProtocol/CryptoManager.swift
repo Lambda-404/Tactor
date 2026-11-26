@@ -362,7 +362,7 @@ public final class SessionCrypto: @unchecked Sendable {
                 return nil
             }
 
-            guard replayWindow.checkAndAdvance(seq) else {
+            guard replayWindow.canAccept(seq) else {
                 dropped += 1
                 return nil
             }
@@ -376,6 +376,7 @@ public final class SessionCrypto: @unchecked Sendable {
                 return nil
             }
 
+            _ = replayWindow.checkAndAdvance(seq)
             lastUDPCounter = seq
             received += 1
             return packet

@@ -9,8 +9,26 @@ public enum TabletRotation: Int, Sendable, Codable, CaseIterable {
     case rotation270 = 270
 }
 
-/// Explicit rectangular region in global screen coordinates (§4.1).
-public struct MappingRegion: Sendable, Codable, Equatable {
+/// How differing tablet and screen aspect ratios are reconciled (§4.1).
+public enum AreaMappingMode: String, Sendable, Codable, CaseIterable {
+    /// Full Area Mapping: stretches the active tablet surface across the full target screen rect.
+    case fullArea
+    /// Force Proportions: preserves a 1:1 physical aspect ratio by cropping excess tablet edges into dead zones.
+    case forceProportions
+}
+
+/// Which screen space receives absolute digitizer coordinates (§4.1).
+public enum ScreenTargetScope: String, Sendable, Codable, CaseIterable {
+    /// Maps to the Mac's main display (or fallback display bounds).
+    case mainDisplay
+    /// Maps across the bounding union of all connected displays.
+    case allDisplays
+    /// Maps exclusively to `targetDisplayID`.
+    case specificDisplay
+}
+
+/// Explicit normalized or global-pixel rectangular region (§4.1).
+public struct MappingRegion: Sendable, Codable, Equatable, Hashable {
     public var x: Double
     public var y: Double
     public var width: Double
@@ -35,16 +53,45 @@ public struct MappingRegion: Sendable, Codable, Equatable {
             height: Double(cgRect.size.height)
         )
     }
+
+    /// Creates a centered sub-portion covering `(areaRatio * 100)%` in linear scale along both axes.
+    public static func centered(scale: Double) -> MappingRegion? {
+        let clamped = min(max(scale, 0.2), 1.0)
+        guard clamped < 0.999 else { return nil }
+        let offset = (1.0 - clamped) / 2.0
+        return MappingRegion(x: offset, y: offset, width: clamped, height: clamped)
+    }
 }
 
 /// Area mapping configuration for digitizer input mapping (§4.1).
 public struct AreaMappingConfiguration: Sendable, Codable, Equatable {
     public var targetDisplayID: UInt32?
     public var customRegion: MappingRegion?
-    public var lockAspectRatio: Bool
+    public var mappingMode: AreaMappingMode
+    public var screenScope: ScreenTargetScope
     public var tabletAspectRatio: Double
+    /// Optional normalized `[0, 1] × [0, 1]` working sub-region on the tablet surface.
+    public var tabletPortion: MappingRegion?
     public var rotation: TabletRotation
     public var isLeftHanded: Bool
+
+    /// Backwards-compatible boolean mirror of `mappingMode == .forceProportions`.
+    public var lockAspectRatio: Bool {
+        get { mappingMode == .forceProportions }
+        set { mappingMode = newValue ? .forceProportions : .fullArea }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case targetDisplayID
+        case customRegion
+        case mappingMode
+        case lockAspectRatio
+        case screenScope
+        case tabletAspectRatio
+        case tabletPortion
+        case rotation
+        case isLeftHanded
+    }
 
     public init(
         targetDisplayID: UInt32? = nil,
@@ -52,17 +99,105 @@ public struct AreaMappingConfiguration: Sendable, Codable, Equatable {
         lockAspectRatio: Bool = false,
         tabletAspectRatio: Double = 4.0 / 3.0,
         rotation: TabletRotation = .rotation0,
-        isLeftHanded: Bool = false
+        isLeftHanded: Bool = false,
+        mappingMode: AreaMappingMode? = nil,
+        screenScope: ScreenTargetScope? = nil,
+        tabletPortion: MappingRegion? = nil
     ) {
         self.targetDisplayID = targetDisplayID
         self.customRegion = customRegion
-        self.lockAspectRatio = lockAspectRatio
+        self.mappingMode = mappingMode ?? (lockAspectRatio ? .forceProportions : .fullArea)
+        self.screenScope = screenScope ?? (targetDisplayID != nil && targetDisplayID != 0 ? .specificDisplay : .mainDisplay)
         self.tabletAspectRatio = tabletAspectRatio > 0 ? tabletAspectRatio : 4.0 / 3.0
+        self.tabletPortion = tabletPortion
         self.rotation = rotation
         self.isLeftHanded = isLeftHanded
     }
 
-    /// Maps normalized tablet coordinates (0.0 ... 1.0) to screen coordinates.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let targetDisplayID = try container.decodeIfPresent(UInt32.self, forKey: .targetDisplayID)
+        let customRegion = try container.decodeIfPresent(MappingRegion.self, forKey: .customRegion)
+        let decodedMode = try container.decodeIfPresent(AreaMappingMode.self, forKey: .mappingMode)
+        let legacyLock = try container.decodeIfPresent(Bool.self, forKey: .lockAspectRatio) ?? false
+        let decodedScope = try container.decodeIfPresent(ScreenTargetScope.self, forKey: .screenScope)
+        let rawAspect = try container.decodeIfPresent(Double.self, forKey: .tabletAspectRatio) ?? (4.0 / 3.0)
+        let tabletPortion = try container.decodeIfPresent(MappingRegion.self, forKey: .tabletPortion)
+        let rotation = try container.decodeIfPresent(TabletRotation.self, forKey: .rotation) ?? .rotation0
+        let isLeftHanded = try container.decodeIfPresent(Bool.self, forKey: .isLeftHanded) ?? false
+
+        self.targetDisplayID = targetDisplayID
+        self.customRegion = customRegion
+        self.mappingMode = decodedMode ?? (legacyLock ? .forceProportions : .fullArea)
+        self.screenScope = decodedScope ?? (targetDisplayID != nil && targetDisplayID != 0 ? .specificDisplay : .mainDisplay)
+        self.tabletAspectRatio = rawAspect > 0 ? rawAspect : (4.0 / 3.0)
+        self.tabletPortion = tabletPortion
+        self.rotation = rotation
+        self.isLeftHanded = isLeftHanded
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(targetDisplayID, forKey: .targetDisplayID)
+        try container.encodeIfPresent(customRegion, forKey: .customRegion)
+        try container.encode(mappingMode, forKey: .mappingMode)
+        try container.encode(lockAspectRatio, forKey: .lockAspectRatio)
+        try container.encode(screenScope, forKey: .screenScope)
+        try container.encode(tabletAspectRatio, forKey: .tabletAspectRatio)
+        try container.encodeIfPresent(tabletPortion, forKey: .tabletPortion)
+        try container.encode(rotation, forKey: .rotation)
+        try container.encode(isLeftHanded, forKey: .isLeftHanded)
+    }
+
+    /// Returns the normalized `[0, 1] × [0, 1]` active working region on the tablet surface.
+    /// In `.forceProportions` mode, excess tablet edges are trimmed symmetrically so `1:1` geometry holds.
+    public func activeTabletRect(for displayBounds: CGRect) -> CGRect {
+        let portion = sanitizedPortion()
+        let baseRect = resolvedTargetRect(for: displayBounds)
+        guard mappingMode == .forceProportions,
+              baseRect.width > 0,
+              baseRect.height > 0 else {
+            return portion
+        }
+
+        let effectiveDegrees = effectiveRotationDegrees()
+        let physicalAspect = max(tabletAspectRatio, 0.01) * Double(portion.width / max(portion.height, 0.0001))
+        let quarterTurn = effectiveDegrees == 90 || effectiveDegrees == 270
+        let rotatedTabletAspect = quarterTurn ? (1.0 / physicalAspect) : physicalAspect
+        let screenAspect = Double(baseRect.width / baseRect.height)
+
+        let uFactor: Double
+        let vFactor: Double
+        if screenAspect > rotatedTabletAspect {
+            // Target screen is wider than rotated tablet: trim the screen-vertical tablet axis.
+            let ratio = max(min(rotatedTabletAspect / screenAspect, 1.0), 0.05)
+            if quarterTurn {
+                uFactor = ratio
+                vFactor = 1.0
+            } else {
+                uFactor = 1.0
+                vFactor = ratio
+            }
+        } else {
+            // Rotated tablet is wider than target screen: trim the screen-horizontal tablet axis.
+            let ratio = max(min(screenAspect / rotatedTabletAspect, 1.0), 0.05)
+            if quarterTurn {
+                uFactor = 1.0
+                vFactor = ratio
+            } else {
+                uFactor = ratio
+                vFactor = 1.0
+            }
+        }
+
+        let activeW = portion.width * CGFloat(uFactor)
+        let activeH = portion.height * CGFloat(vFactor)
+        let activeX = portion.minX + (portion.width - activeW) / 2.0
+        let activeY = portion.minY + (portion.height - activeH) / 2.0
+        return CGRect(x: activeX, y: activeY, width: activeW, height: activeH)
+    }
+
+    /// Maps normalized tablet coordinates `(0.0 ... 1.0)` to screen coordinates inside `displayBounds`.
     public func map(normalizedX: Double, normalizedY: Double, displayBounds: CGRect) -> CGPoint {
         guard normalizedX.isFinite, normalizedY.isFinite else {
             return displayBounds.origin
@@ -70,74 +205,67 @@ public struct AreaMappingConfiguration: Sendable, Codable, Equatable {
 
         let clampedX = min(max(normalizedX, 0.0), 1.0)
         let clampedY = min(max(normalizedY, 0.0), 1.0)
-
-        // 1. Calculate effective rotation angle combining rotation and left-handed mode
-        var effectiveDegrees = rotation.rawValue
-        if isLeftHanded {
-            effectiveDegrees = (effectiveDegrees + 180) % 360
-        }
-
-        // 2. Apply rotation to normalized point
-        let rotX: Double
-        let rotY: Double
-        switch effectiveDegrees {
-        case 90:
-            rotX = 1.0 - clampedY
-            rotY = clampedX
-        case 180:
-            rotX = 1.0 - clampedX
-            rotY = 1.0 - clampedY
-        case 270:
-            rotX = clampedY
-            rotY = 1.0 - clampedX
-        default: // 0
-            rotX = clampedX
-            rotY = clampedY
-        }
-
-        // 3. Determine base bounding box
-        let baseRect: CGRect
-        if let custom = customRegion?.cgRect, custom.width > 0, custom.height > 0 {
-            baseRect = custom
-        } else {
-            baseRect = displayBounds
-        }
-
+        let baseRect = resolvedTargetRect(for: displayBounds)
         guard baseRect.width > 0, baseRect.height > 0 else {
             return displayBounds.origin
         }
 
-        // 4. Calculate active target rect with optional aspect ratio lock
-        let targetRect: CGRect
-        if lockAspectRatio {
-            let rotatedAspect = (effectiveDegrees == 90 || effectiveDegrees == 270)
-                ? (1.0 / tabletAspectRatio)
-                : tabletAspectRatio
+        // Remap normalized stylus position from active tablet working region into [0, 1] x [0, 1].
+        let activeRect = activeTabletRect(for: displayBounds)
+        let u = min(max((clampedX - Double(activeRect.minX)) / Double(max(activeRect.width, 0.0001)), 0.0), 1.0)
+        let v = min(max((clampedY - Double(activeRect.minY)) / Double(max(activeRect.height, 0.0001)), 0.0), 1.0)
 
-            let baseAspect = Double(baseRect.width / baseRect.height)
-            if baseAspect > rotatedAspect {
-                // Base is wider than tablet: letterbox left and right
-                let targetWidth = CGFloat(Double(baseRect.height) * rotatedAspect)
-                let offsetX = baseRect.origin.x + (baseRect.width - targetWidth) / 2.0
-                targetRect = CGRect(x: offsetX, y: baseRect.origin.y, width: targetWidth, height: baseRect.height)
-            } else {
-                // Base is taller than tablet: letterbox top and bottom
-                let targetHeight = CGFloat(Double(baseRect.width) / rotatedAspect)
-                let offsetY = baseRect.origin.y + (baseRect.height - targetHeight) / 2.0
-                targetRect = CGRect(x: baseRect.origin.x, y: offsetY, width: baseRect.width, height: targetHeight)
-            }
-        } else {
-            targetRect = baseRect
+        // Apply rotation + left-handed flip to active normalized coordinates.
+        let rotX: Double
+        let rotY: Double
+        switch effectiveRotationDegrees() {
+        case 90:
+            rotX = 1.0 - v
+            rotY = u
+        case 180:
+            rotX = 1.0 - u
+            rotY = 1.0 - v
+        case 270:
+            rotX = v
+            rotY = 1.0 - u
+        default:
+            rotX = u
+            rotY = v
         }
 
-        // 5. Map to global display coordinates
-        let screenX = targetRect.origin.x + CGFloat(rotX) * max(targetRect.width - 1.0, 1.0)
-        let screenY = targetRect.origin.y + CGFloat(rotY) * max(targetRect.height - 1.0, 1.0)
+        let screenX = baseRect.origin.x + CGFloat(rotX) * max(baseRect.width - 1.0, 1.0)
+        let screenY = baseRect.origin.y + CGFloat(rotY) * max(baseRect.height - 1.0, 1.0)
 
-        // Clamp to enclosing display bounds to avoid escaping monitor
         let clampedScreenX = min(max(screenX, displayBounds.minX), max(displayBounds.maxX - 1.0, displayBounds.minX))
         let clampedScreenY = min(max(screenY, displayBounds.minY), max(displayBounds.maxY - 1.0, displayBounds.minY))
-
         return CGPoint(x: clampedScreenX, y: clampedScreenY)
+    }
+
+    private func effectiveRotationDegrees() -> Int {
+        var degrees = rotation.rawValue
+        if isLeftHanded {
+            degrees = (degrees + 180) % 360
+        }
+        return degrees
+    }
+
+    private func resolvedTargetRect(for displayBounds: CGRect) -> CGRect {
+        if let custom = customRegion?.cgRect, custom.width > 0, custom.height > 0 {
+            return custom
+        }
+        return displayBounds
+    }
+
+    private func sanitizedPortion() -> CGRect {
+        guard let raw = tabletPortion?.cgRect,
+              raw.width > 0.05,
+              raw.height > 0.05 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let minX = min(max(raw.origin.x, 0.0), 0.95)
+        let minY = min(max(raw.origin.y, 0.0), 0.95)
+        let maxW = min(max(raw.width, 0.05), 1.0 - minX)
+        let maxH = min(max(raw.height, 0.05), 1.0 - minY)
+        return CGRect(x: minX, y: minY, width: maxW, height: maxH)
     }
 }

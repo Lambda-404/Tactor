@@ -195,7 +195,7 @@ private final class TCPControlConnection: @unchecked Sendable {
             guard let token = clientPayload.pairingToken,
                   PairingTokenManager.shared.validateAndConsume(token: token) else {
                 log.error("client \(self.peerDescription, privacy: .public) is not paired and pairing token is missing or invalid")
-                failProtocol(.unsupportedVersion)
+                failProtocol(.pairingRequired)
                 return
             }
             let deviceName = clientPayload.deviceName ?? "iPad"
@@ -233,6 +233,7 @@ private final class TCPControlConnection: @unchecked Sendable {
 
             sendPlaintext(.helloAck, body: ackPayload.encode())
             sendPlaintext(.ready)
+            sendDisplayMetrics(isUserOverrideFromMac: false, revision: server.nextMappingRevision())
 
             Task { @MainActor in
                 HostStatus.shared.markConnected(peer: peer)
@@ -277,6 +278,7 @@ private final class TCPControlConnection: @unchecked Sendable {
             ackBody.append(CryptoManager.shared.publicKeyData(for: privateKey))
             sendPlaintext(.helloAck, body: ackBody)
             sendPlaintext(.ready)
+            sendDisplayMetrics()
 
             Task { @MainActor in
                 HostStatus.shared.markConnected(peer: peer)
@@ -309,8 +311,10 @@ private final class TCPControlConnection: @unchecked Sendable {
             }
             sendEncrypted(.pong, body: frame.body)
             sendStats()
-        case .pong, .stats, .activeApplication:
+        case .pong, .stats, .activeApplication, .displayMetrics:
             break
+        case .areaMappingUpdate:
+            handleAreaMappingUpdate(frame.body)
         case .inputPacket:
             guard let packet = VPadPacket.fromData(frame.body) else {
                 failProtocol(.malformedFrame)
@@ -337,6 +341,45 @@ private final class TCPControlConnection: @unchecked Sendable {
             }
         case .hello, .helloAck, .ready, .fileStatus:
             failProtocol(.malformedFrame)
+        }
+    }
+
+    private func handleAreaMappingUpdate(_ body: Data) {
+        if body.isEmpty {
+            Task { @MainActor in
+                EventInjector.shared.areaMapping = AreaMappingViewModel.shared.config
+                TCPServer.shared.broadcastDisplayMetrics(isUserOverrideFromMac: false)
+            }
+            return
+        }
+        do {
+            let incoming = try JSONDecoder().decode(AreaMappingConfiguration.self, from: body)
+            Task { @MainActor in
+                AreaMappingViewModel.shared.applyRemoteMapping(incoming)
+                TCPServer.shared.broadcastDisplayMetrics(isUserOverrideFromMac: false)
+            }
+        } catch {
+            log.warning("failed to decode areaMappingUpdate: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func sendDisplayMetrics(isUserOverrideFromMac: Bool = false, revision: UInt64 = 0) {
+        guard state == .ready else { return }
+        let mapping = EventInjector.shared.areaMapping
+        let bounds = EventInjector.shared.resolvedTargetDisplayBounds(for: mapping)
+        let displays = HostDisplayRegistry.shared.snapshot()
+        let payload = DisplayMetricsPayload(
+            displayWidth: Double(max(bounds.width, 1)),
+            displayHeight: Double(max(bounds.height, 1)),
+            displayCount: max(displays.count, EventInjector.activeDisplayCount()),
+            effectiveMapping: mapping,
+            displays: displays,
+            isUserOverrideFromMac: isUserOverrideFromMac,
+            mappingRevision: revision,
+            isAccessibilityTrusted: AccessibilityManager.isTrustedSnapshot
+        )
+        if let body = try? JSONEncoder().encode(payload) {
+            sendEncrypted(.displayMetrics, body: body)
         }
     }
 
@@ -425,7 +468,10 @@ private final class TCPControlConnection: @unchecked Sendable {
             EventInjector.shared.releaseAll()
             UDPServer.shared.endSession(token: token)
             Task { await SessionState.shared.disarm(token: token) }
-            Task { @MainActor in HostStatus.shared.markDisconnected() }
+            Task { @MainActor in
+                EventInjector.shared.areaMapping = AreaMappingViewModel.shared.config
+                HostStatus.shared.markDisconnected()
+            }
         }
         if let lastSendError {
             log.error("control session ended: \(reason, privacy: .public) (last send error: \(lastSendError, privacy: .public))")
@@ -448,6 +494,7 @@ final class TCPServer: @unchecked Sendable {
     private var isStarted = false
     private let stopLock = NSLock()
     private var _isStopping = false
+    private var mappingRevision: UInt64 = 0
     fileprivate var activeConnection: TCPControlConnection?
 
     fileprivate var isStopping: Bool {
@@ -494,6 +541,19 @@ final class TCPServer: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self, let active = self.activeConnection, active.state == .ready else { return }
             active.sendActiveApplication(bundleID)
+        }
+    }
+
+    fileprivate func nextMappingRevision() -> UInt64 {
+        mappingRevision &+= 1
+        return mappingRevision
+    }
+
+    func broadcastDisplayMetrics(isUserOverrideFromMac: Bool = false) {
+        queue.async { [weak self] in
+            guard let self, let active = self.activeConnection, active.state == .ready else { return }
+            let revision = self.nextMappingRevision()
+            active.sendDisplayMetrics(isUserOverrideFromMac: isUserOverrideFromMac, revision: revision)
         }
     }
 
@@ -564,7 +624,30 @@ final class TCPServer: @unchecked Sendable {
         // the user sees the connection "drop" whenever the other client retries.
         if activeConnection != nil {
             log.notice("rejecting additional control client; an iPad is already active")
-            connection.cancel()
+            let errorData = VPadFrameCodec.encode(
+                type: .error,
+                body: Data([ProtocolErrorCode.hostBusy.rawValue])
+            )
+            let sentGuard = OSAllocatedUnfairLock(initialState: false)
+            connection.stateUpdateHandler = { state in
+                if case .ready = state {
+                    let shouldSend = sentGuard.withLock { didSend in
+                        if didSend { return false }
+                        didSend = true
+                        return true
+                    }
+                    guard shouldSend else { return }
+                    connection.send(content: errorData, completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
+                } else if case .failed = state {
+                    connection.cancel()
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 1.0) {
+                connection.cancel()
+            }
             return
         }
         let newConnection = TCPControlConnection(

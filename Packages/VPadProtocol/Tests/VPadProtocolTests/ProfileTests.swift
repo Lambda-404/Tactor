@@ -58,4 +58,33 @@ final class ProfileTests: XCTestCase {
         let receivedID = String(data: parsed.body, encoding: .utf8)
         XCTAssertEqual(receivedID, bundleID)
     }
+
+    func testRemoveProfileProtectsDefaultAndRemovesCustom() {
+        var store = ProfileStore()
+        let custom = Profile(bundleIdentifier: "com.example.App", name: "Example")
+        store.setProfile(custom)
+        XCTAssertEqual(store.profiles.count, 5)
+
+        store.removeProfile(bundleIdentifier: "com.example.App")
+        XCTAssertEqual(store.profiles.count, 4)
+        XCTAssertFalse(store.profiles.contains { $0.bundleIdentifier == "com.example.App" })
+
+        store.removeProfile(bundleIdentifier: "*")
+        XCTAssertTrue(store.profiles.contains { $0.bundleIdentifier == "*" })
+    }
+
+    func testDefaultProfilesUseValidModifierMaskBits() {
+        XCTAssertEqual(
+            Profile.photoshop.functionKeyActions[1],
+            .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))
+        )
+        XCTAssertEqual(
+            Profile.krita.functionKeyActions[1],
+            .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))
+        )
+        XCTAssertEqual(
+            Profile.blender.functionKeyActions[1],
+            .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))
+        )
+    }
 }

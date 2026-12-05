@@ -174,27 +174,41 @@ final class UDPServer: @unchecked Sendable {
         sessionLock.unlock()
 
         guard let currentSession else { return }
-        guard data.count == VPadConstants.udpEnvelopeSize,
-              let packet = currentSession.openUDP(data) else {
+        guard data.count == VPadConstants.udpEnvelopeSize else { return }
+
+        switch currentSession.openUDPWithOutcome(data) {
+        case .accepted(let packet):
+            EventInjector.shared.inject(packet)
+
+            // Task 3.1: If this is a discrete state event, return a cumulative ACK packet
+            if packet.isStateEvent, let highestSeq = currentSession.highestSequenceNumber {
+                let ackPacket = VPadPacket.hostAck(cumulativeSeq: highestSeq)
+                if let ackEnvelope = currentSession.sealUDP(ackPacket) {
+                    connection.send(content: ackEnvelope, completion: .idempotent)
+                }
+            }
+
+            // Task 3.5: If this is a ping packet, echo back a pong packet with timestamps preserved
+            if packet.type == EventType.ping.rawValue, let clientTs = packet.pingTimestamp {
+                let hostTs = mach_absolute_time()
+                let pongPacket = VPadPacket.pong(clientTimestamp: clientTs, hostTimestamp: hostTs, id: packet.pingId)
+                if let pongEnvelope = currentSession.sealUDP(pongPacket) {
+                    connection.send(content: pongEnvelope, completion: .idempotent)
+                }
+            }
+
+        case .duplicate(_, let packet):
+            // Authenticated duplicate retransmission (e.g. hostAck was lost):
+            // re-emit cumulative ACK to stop client retransmits without re-injecting.
+            if packet.isStateEvent, let highestSeq = currentSession.highestSequenceNumber {
+                let ackPacket = VPadPacket.hostAck(cumulativeSeq: highestSeq)
+                if let ackEnvelope = currentSession.sealUDP(ackPacket) {
+                    connection.send(content: ackEnvelope, completion: .idempotent)
+                }
+            }
+
+        case .rejected:
             return
-        }
-        EventInjector.shared.inject(packet)
-
-        // Task 3.1: If this is a discrete state event, return a cumulative ACK packet
-        if packet.isStateEvent, let highestSeq = currentSession.highestSequenceNumber {
-            let ackPacket = VPadPacket.hostAck(cumulativeSeq: highestSeq)
-            if let ackEnvelope = currentSession.sealUDP(ackPacket) {
-                connection.send(content: ackEnvelope, completion: .idempotent)
-            }
-        }
-
-        // Task 3.5: If this is a ping packet, echo back a pong packet with timestamps preserved
-        if packet.type == EventType.ping.rawValue, let clientTs = packet.pingTimestamp {
-            let hostTs = mach_absolute_time()
-            let pongPacket = VPadPacket.pong(clientTimestamp: clientTs, hostTimestamp: hostTs, id: packet.pingId)
-            if let pongEnvelope = currentSession.sealUDP(pongPacket) {
-                connection.send(content: pongEnvelope, completion: .idempotent)
-            }
         }
     }
 

@@ -14,14 +14,17 @@ final class TCPFileClient: @unchecked Sendable {
         case connecting
         case handshaking
         case connected(peer: String)
+        case resolvedTarget(serviceName: String?, remoteHost: String?)
         case reconnecting(reason: String)
         case remoteAddress(String)
         case disconnected(reason: String)
+        case handshakeError(code: ProtocolErrorCode?, message: String)
         case latency(milliseconds: Double)
         case stats(dropped: UInt64, lastNonce: UInt64)
         case fileProgress(name: String, progress: Double)
         case fileStatus(name: String, status: FileStatus)
         case activeApplication(bundleID: String)
+        case displayMetrics(DisplayMetricsPayload)
         case error(String)
     }
 
@@ -54,6 +57,7 @@ final class TCPFileClient: @unchecked Sendable {
     private var isStarted = false
     private var browserGeneration = 0
     private var peerDescription: String?
+    private var connectedServiceName: String?
     private var handshakeWorkItem: DispatchWorkItem?
     private var pingTimer: DispatchSourceTimer?
     private var lastPingTimestamp: UInt64?
@@ -103,6 +107,14 @@ final class TCPFileClient: @unchecked Sendable {
             self.usbListener?.cancel()
             self.usbListener = nil
             self.closeLocked(reason: "stopped", reconnect: false)
+        }
+    }
+
+    func triggerRekey() {
+        queue.async { [weak self] in
+            guard let self, self.isStarted, self.state == .ready else { return }
+            self.log.notice("rekeying encrypted session")
+            self.closeLocked(reason: "rekeying session", reconnect: true)
         }
     }
 
@@ -273,6 +285,11 @@ final class TCPFileClient: @unchecked Sendable {
     }
 
     private func connectLocked(to endpoint: NWEndpoint, parameters: NWParameters) {
+        if case let .service(name, _, _, _) = endpoint {
+            connectedServiceName = name
+        } else {
+            connectedServiceName = nil
+        }
         let connection = NWConnection(to: endpoint, using: parameters)
         adoptConnectionLocked(connection, description: Self.describe(endpoint))
     }
@@ -370,6 +387,18 @@ final class TCPFileClient: @unchecked Sendable {
         }
     }
 
+    func sendAreaMappingUpdate(_ config: AreaMappingConfiguration?) {
+        queue.async { [weak self] in
+            guard let self, self.state == .ready else { return }
+            if let config {
+                guard let data = try? JSONEncoder().encode(config) else { return }
+                self.sendFrame(type: .areaMappingUpdate, body: data, encrypted: true)
+            } else {
+                self.sendFrame(type: .areaMappingUpdate, body: Data(), encrypted: true)
+            }
+        }
+    }
+
     private func handleHandshakePayload(_ payload: Data) {
         let frame: VPadFrame
         do {
@@ -403,14 +432,36 @@ final class TCPFileClient: @unchecked Sendable {
             } else {
                 UDPClient.shared.setUSBSender(nil)
             }
+            var resolvedHost: String?
             if let endpoint = self.connection?.currentPath?.remoteEndpoint,
                case let .hostPort(host, _) = endpoint {
-                emit(.remoteAddress("\(host)"))
+                let hostStr = "\(host)"
+                resolvedHost = hostStr
+                emit(.remoteAddress(hostStr))
             }
+            emit(.resolvedTarget(serviceName: connectedServiceName, remoteHost: resolvedHost))
             startPingTimerLocked()
             log.info("session ready with \(peer, privacy: .public)")
         case .error:
-            closeLocked(reason: "Mac rejected handshake", reconnect: true)
+            let code = frame.body.first.flatMap(ProtocolErrorCode.init(rawValue:))
+            switch code {
+            case .hostBusy:
+                let msg = "该 Mac 正在被另一台 iPad 使用"
+                emit(.handshakeError(code: .hostBusy, message: msg))
+                closeLocked(reason: msg, reconnect: true, reconnectDelay: 4)
+            case .pairingRequired:
+                let msg = "配对已失效或未配对，请重新扫描 Mac 端二维码"
+                emit(.handshakeError(code: .pairingRequired, message: msg))
+                closeLocked(reason: msg, reconnect: false)
+            case .unsupportedVersion:
+                let msg = "协议版本不兼容，请更新两端应用"
+                emit(.handshakeError(code: .unsupportedVersion, message: msg))
+                closeLocked(reason: msg, reconnect: false)
+            default:
+                let msg = "Mac 拒绝了连接握手"
+                emit(.handshakeError(code: code, message: msg))
+                closeLocked(reason: msg, reconnect: true)
+            }
         default:
             closeLocked(reason: "unexpected handshake frame", reconnect: true)
         }
@@ -538,6 +589,8 @@ final class TCPFileClient: @unchecked Sendable {
             handleFileStatus(frame.body)
         case .activeApplication:
             handleActiveApplication(frame.body)
+        case .displayMetrics:
+            handleDisplayMetrics(frame.body)
         case .error:
             emit(.error("Mac reported an error"))
         default:
@@ -600,6 +653,15 @@ final class TCPFileClient: @unchecked Sendable {
         guard let bundleID = String(data: body, encoding: .utf8), !bundleID.isEmpty else { return }
         log.info("Mac frontmost app changed: \(bundleID, privacy: .public)")
         emit(.activeApplication(bundleID: bundleID))
+    }
+
+    private func handleDisplayMetrics(_ body: Data) {
+        do {
+            let payload = try JSONDecoder().decode(DisplayMetricsPayload.self, from: body)
+            emit(.displayMetrics(payload))
+        } catch {
+            log.warning("failed to decode displayMetrics: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Sending
@@ -809,9 +871,10 @@ final class TCPFileClient: @unchecked Sendable {
 
     // MARK: - Cleanup
 
-    private func closeLocked(reason: String, reconnect: Bool) {
+    private func closeLocked(reason: String, reconnect: Bool, reconnectDelay: TimeInterval = 2) {
         guard state != .closed else { return }
         let wasReady = state == .ready
+        let wasHandshaking = state == .handshaking
         state = .closed
         handshakeWorkItem?.cancel()
         handshakeWorkItem = nil
@@ -824,6 +887,7 @@ final class TCPFileClient: @unchecked Sendable {
         decoder.reset()
         session = nil
         privateKey = nil
+        connectedServiceName = nil
         lastPingTimestamp = nil
         lastPingDate = nil
 
@@ -839,7 +903,7 @@ final class TCPFileClient: @unchecked Sendable {
         Task {
             await ClientSessionState.shared.disarm()
         }
-        if wasReady {
+        if wasReady || wasHandshaking {
             if reconnect && isStarted {
                 emit(.reconnecting(reason: reason))
             } else {
@@ -849,7 +913,7 @@ final class TCPFileClient: @unchecked Sendable {
         log.info("TCP client closed: \(reason, privacy: .public)")
 
         guard reconnect, isStarted else { return }
-        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+        queue.asyncAfter(deadline: .now() + reconnectDelay) { [weak self] in
             guard let self, self.isStarted, self.state == .closed else { return }
             self.state = .browsing
             self.emit(.connecting)

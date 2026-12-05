@@ -18,34 +18,87 @@ struct QRScannerView: View {
             })
             .ignoresSafeArea()
 
+            // Hardware viewfinder reticles
+            reticleOverlay
+                .allowsHitTesting(false)
+
             VStack {
-                HStack {
+                HStack(spacing: 12) {
                     Text("Scan Mac QR")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
                     Spacer()
-                    Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .liquidGlass(in: Circle(), interactive: true)
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .liquidGlass(in: Capsule(style: .continuous))
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+
                 Spacer()
-                if let error {
-                    Text(error)
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .padding()
-                        .background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.65)))
-                        .padding(.bottom, 40)
-                } else {
-                    Text("Point the camera at the Mac's Pair iPad QR code")
-                        .font(.system(size: 13, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding()
-                        .background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.55)))
-                        .padding(.bottom, 40)
+
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(error == nil ? HardwarePalette.cyan : HardwarePalette.amber)
+                        .frame(width: 7, height: 7)
+                    if let error {
+                        Text(error)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(HardwarePalette.amber)
+                    } else {
+                        Text("Point the camera at the Mac's Pair iPad QR code")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .liquidGlass(in: Capsule(style: .continuous))
+                .padding(.bottom, 36)
             }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var reticleOverlay: some View {
+        let size: CGFloat = 240
+        let arm: CGFloat = 28
+        return ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .frame(width: size, height: size)
+
+            Path { path in
+                // Top-left
+                path.move(to: CGPoint(x: 0, y: arm))
+                path.addLine(to: CGPoint(x: 0, y: 0))
+                path.addLine(to: CGPoint(x: arm, y: 0))
+                // Top-right
+                path.move(to: CGPoint(x: size - arm, y: 0))
+                path.addLine(to: CGPoint(x: size, y: 0))
+                path.addLine(to: CGPoint(x: size, y: arm))
+                // Bottom-left
+                path.move(to: CGPoint(x: 0, y: size - arm))
+                path.addLine(to: CGPoint(x: 0, y: size))
+                path.addLine(to: CGPoint(x: arm, y: size))
+                // Bottom-right
+                path.move(to: CGPoint(x: size - arm, y: size))
+                path.addLine(to: CGPoint(x: size, y: size))
+                path.addLine(to: CGPoint(x: size, y: size - arm))
+            }
+            .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
         }
     }
 }

@@ -8,6 +8,17 @@ DERIVED ?= /tmp/VirtualTabletPadBuild
 UPLOADS ?= $(CURDIR)/build/vpad_uploads
 XCODEGEN ?= $(if $(shell command -v xcodegen 2>/dev/null),$(shell command -v xcodegen 2>/dev/null),$(error xcodegen is not installed. Please install it with 'brew install xcodegen'))
 
+# Prefer a local Apple Development certificate so macOS preserves Accessibility
+# and Keychain trust across rebuilds; fall back to ad-hoc ("-") in CI or when
+# no local certificate exists.
+ifeq ($(CI),)
+MAC_SIGN_IDENTITY ?= $(or $(shell security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n1),-)
+MAC_TEAM ?= $(if $(filter -,$(MAC_SIGN_IDENTITY)),,$(shell security find-certificate -c "Apple Development" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([^/]*\).*/\1/p' | head -n1))
+else
+MAC_SIGN_IDENTITY ?= -
+MAC_TEAM ?=
+endif
+
 IPAD_CONFIG ?= Debug
 IPAD_DERIVED ?= /tmp/VirtualTabletPadiPad
 IPAD_PRODUCT := $(IPAD_DERIVED)/Build/Products/$(IPAD_CONFIG)-iphonesimulator/$(MAC_PRODUCT)
@@ -42,6 +53,8 @@ build: generate
 	  -destination 'generic/platform=macOS' \
 	  -derivedDataPath $(DERIVED) \
 	  -clonedSourcePackagesDirPath $(DERIVED)/SourcePackages \
+	  CODE_SIGN_IDENTITY="$(MAC_SIGN_IDENTITY)" \
+	  DEVELOPMENT_TEAM="$(MAC_TEAM)" \
 	  build
 	# Verify the build product outside the file-provider-managed workspace.
 	codesign --verify --deep --strict $(DERIVED)/Build/Products/$(CONFIG)/$(MAC_PRODUCT)
@@ -67,11 +80,16 @@ inspector:
 
 latency-bench:
 	mkdir -p build
-	swiftc -O -framework Foundation -framework Network \
+	swiftc -O -framework Foundation -framework Network -framework CryptoKit -framework Security \
 	  Packages/VPadProtocol/Sources/VPadProtocol/VPadConstants.swift \
 	  Packages/VPadProtocol/Sources/VPadProtocol/VPadPacket.swift \
 	  Packages/VPadProtocol/Sources/VPadProtocol/VPadFrames.swift \
 	  Packages/VPadProtocol/Sources/VPadProtocol/LatencyMetrics.swift \
+	  Packages/VPadProtocol/Sources/VPadProtocol/ReplayWindow.swift \
+	  Packages/VPadProtocol/Sources/VPadProtocol/IdentityKey.swift \
+	  Packages/VPadProtocol/Sources/VPadProtocol/Pairing.swift \
+	  Packages/VPadProtocol/Sources/VPadProtocol/Handshake.swift \
+	  Packages/VPadProtocol/Sources/VPadProtocol/CryptoManager.swift \
 	  Tools/latency-bench/main.swift -o build/latency-bench
 	./build/latency-bench --self-test
 

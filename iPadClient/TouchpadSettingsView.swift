@@ -19,21 +19,19 @@ struct TouchpadSettingsView: View {
             if embedded {
                 ScrollView {
                     touchpadContent
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 16)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
                 }
             } else {
                 ZStack {
-                    Color(red: 0.055, green: 0.055, blue: 0.062)
-                        .ignoresSafeArea()
-
+                    HardwarePalette.chassis.ignoresSafeArea()
                     VStack(spacing: 0) {
-                        header
+                        standaloneHeader
+                        HardwareDivider()
                         ScrollView {
                             touchpadContent
-                                .padding(.horizontal, 28)
-                                .padding(.top, 8)
-                                .padding(.bottom, 40)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 16)
                         }
                     }
                 }
@@ -43,283 +41,295 @@ struct TouchpadSettingsView: View {
         .onChange(of: draft) { _, next in
             store.update(next)
         }
-        .alert("Touchpad Settings", isPresented: $showHelp) {
+        .alert("Touchpad Calibration", isPresented: $showHelp) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("These settings are applied on the iPad before movement is encrypted and sent to the Mac. Changes are live while you drag a slider.")
+            Text("Motion filtering runs locally at up to 240 Hz before packets are encrypted. Adjust sliders while testing on the adjacent trackpad deck.")
+        }
+    }
+
+    private var standaloneHeader: some View {
+        LiquidGlassGroup(spacing: 8) {
+            HStack(spacing: 12) {
+                Button {
+                    showHelp = true
+                } label: {
+                    Image(systemName: "questionmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: Circle(), interactive: true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Calibration")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Text("Touchpad Feel")
+                        .font(.system(size: 18, weight: .bold))
+                }
+
+                Spacer()
+
+                Button {
+                    draft = .balanced
+                } label: {
+                    Text("Reset")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: Capsule(style: .continuous), interactive: true)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Done")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(HardwarePalette.cyan)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .liquidGlass(in: Capsule(style: .continuous), tint: HardwarePalette.cyan.opacity(0.35), interactive: true)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
     }
 
     private var touchpadContent: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 14) {
             quickPresets
+            responseScope
             motionCurve
             feel
             drag
             scrollAndZoom
             appearance
+
+            if embedded {
+                HStack {
+                    Spacer()
+                    HardwareKeycapButton(cornerRadius: 9) {
+                        draft = .balanced
+                    } label: {
+                        Label("Reset Touchpad Defaults", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                    }
+                }
+            }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            Button {
-                showHelp = true
-            } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.system(size: 19, weight: .medium))
-                    .frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Touchpad settings help")
-
-            Spacer()
-
-            Text("Touchpad Settings")
-                .font(.system(size: 23, weight: .bold, design: .rounded))
-
-            Spacer()
-
-            Button("Reset") {
-                draft = .balanced
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.secondary)
-
-            Button("Done") {
-                dismiss()
-            }
-            .font(.system(size: 15, weight: .semibold))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
-            .background(Capsule().fill(Color.white.opacity(0.12)))
-            .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
     }
 
     private var quickPresets: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Quick Presets")
-            HStack(spacing: 12) {
+        HardwarePanelCard(title: "Presets", badge: draft.preset.title) {
+            HStack(spacing: 8) {
                 ForEach([TouchpadPreset.precise, .balanced, .swift]) { preset in
-                    presetCard(preset)
+                    let selected = draft.preset == preset
+                    HardwareKeycapButton(isActive: selected, cornerRadius: 10) {
+                        draft = draft.applying(preset)
+                    } label: {
+                        VStack(spacing: 5) {
+                            HStack {
+                                HardwareLED(color: HardwarePalette.cyan, isLit: selected, size: 5)
+                                Spacer()
+                                Image(systemName: preset.symbol)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(selected ? HardwarePalette.cyan : .white.opacity(0.75))
+                            }
+                            Text(preset.title)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(preset.subtitle)
+                                .font(.system(size: 10.5, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .lineLimit(1)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity)
+                    }
                 }
             }
-            Text("You can fine-tune the sliders below after choosing a preset.")
-                .font(.system(size: 13, weight: .regular, design: .rounded))
-                .foregroundStyle(.secondary)
         }
     }
 
-    private func presetCard(_ preset: TouchpadPreset) -> some View {
-        let selected = draft.preset == preset
-        return Button {
-            draft = draft.applying(preset)
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: preset.symbol)
-                    .font(.system(size: 21, weight: .semibold))
-                    .frame(height: 25)
-                Text(preset.title)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                Text(preset.subtitle)
-                    .font(.system(size: 12, weight: .regular, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+    private var responseScope: some View {
+        HardwarePanelCard(title: "Response Curve", badge: String(format: "%.2fx", draft.pointerSpeed)) {
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.38))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(HardwarePalette.hairline, lineWidth: 1)
+                        )
+
+                    Path { path in
+                        for frac in [0.25, 0.5, 0.75] {
+                            path.move(to: CGPoint(x: w * frac, y: 0))
+                            path.addLine(to: CGPoint(x: w * frac, y: h))
+                            path.move(to: CGPoint(x: 0, y: h * frac))
+                            path.addLine(to: CGPoint(x: w, y: h * frac))
+                        }
+                    }
+                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
+
+                    Path { path in
+                        let samples = 48
+                        for idx in 0...samples {
+                            let norm = Double(idx) / Double(samples)
+                            let speed = norm * 2100.0
+                            let fastGain = 1 + draft.acceleration * min(speed / 1500.0, 1.4)
+                            let slowGain = max(0.22, 1 - draft.slowPrecision * 0.45 * max(0, 1 - speed / 600.0))
+                            let gain = draft.pointerSpeed * fastGain * slowGain
+                            let clamped = min(max(gain / 6.0, 0.02), 0.96)
+                            let pt = CGPoint(x: norm * w, y: (1.0 - clamped) * h)
+                            if idx == 0 {
+                                path.move(to: pt)
+                            } else {
+                                path.addLine(to: pt)
+                            }
+                        }
+                    }
+                    .stroke(HardwarePalette.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.14) : Color.white.opacity(0.075))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(selected ? Color.blue.opacity(0.9) : Color.white.opacity(0.07), lineWidth: 1.2)
-            )
+            .frame(height: 72)
         }
-        .buttonStyle(.plain)
     }
 
     private var motionCurve: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Motion Curve")
-            settingCard {
-                sliderRow(
-                    title: "Pointer Speed",
-                    value: $draft.pointerSpeed,
-                    range: 0.5...2.5,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.pointerSpeed),
-                    description: "Overall movement scale. Increase it for speed or reduce it for control."
-                )
-                divider
-                sliderRow(
-                    title: "Acceleration",
-                    value: $draft.acceleration,
-                    range: 0...2.5,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.acceleration),
-                    description: "Extra gain during fast swipes, useful when moving across screens."
-                )
-                divider
-                sliderRow(
-                    title: "Slow Precision",
-                    value: $draft.slowPrecision,
-                    range: 0...2,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.slowPrecision),
-                    description: "Higher values make slow movements more precise for small targets."
-                )
-            }
+        HardwarePanelCard(title: "Motion") {
+            customSliderRow(
+                title: "Pointer Speed",
+                value: $draft.pointerSpeed,
+                range: 0.5...2.5,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.pointerSpeed),
+                description: "Overall movement scale across the Mac desktop."
+            )
+            HardwareDivider()
+            customSliderRow(
+                title: "Acceleration",
+                value: $draft.acceleration,
+                range: 0...2.5,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.acceleration),
+                description: "Extra velocity gain on rapid cross-display flicks."
+            )
+            HardwareDivider()
+            customSliderRow(
+                title: "Slow Precision",
+                value: $draft.slowPrecision,
+                range: 0...2,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.slowPrecision),
+                description: "Damps slow micro-movements for pixel-accurate targeting."
+            )
         }
     }
 
     private var feel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Feel")
-            settingCard {
-                sliderRow(
-                    title: "Jitter Filter",
-                    value: $draft.jitterFilter,
-                    range: 0...1,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.jitterFilter),
-                    description: "Reduces tiny finger tremors; high values can make very slow motion less responsive."
-                )
-                divider
-                sliderRow(
-                    title: "Smoothing",
-                    value: $draft.smoothing,
-                    range: 0...1,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.smoothing),
-                    description: "Higher is steadier; lower follows your finger more closely."
-                )
-                divider
-                sliderRow(
-                    title: "Stop Smoothing",
-                    value: $draft.stopSmoothing,
-                    range: 0...1,
-                    step: 0.01,
-                    valueText: String(format: "%.2fx", draft.stopSmoothing),
-                    description: "A short decay after lifting your finger; 0 disables the trailing motion."
-                )
-            }
+        HardwarePanelCard(title: "Filtering") {
+            customSliderRow(
+                title: "Jitter Filter",
+                value: $draft.jitterFilter,
+                range: 0...1,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.jitterFilter),
+                description: "Suppresses micro-tremor below the noise floor."
+            )
+            HardwareDivider()
+            customSliderRow(
+                title: "Smoothing",
+                value: $draft.smoothing,
+                range: 0...1,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.smoothing),
+                description: "Higher steadies cursor paths; lower maximizes immediacy."
+            )
+            HardwareDivider()
+            customSliderRow(
+                title: "Stop Smoothing",
+                value: $draft.stopSmoothing,
+                range: 0...1,
+                step: 0.01,
+                valueText: String(format: "%.2fx", draft.stopSmoothing),
+                description: "Brief decay inertia when lifting your finger; 0 disables."
+            )
         }
     }
 
     private var drag: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Drag")
-            settingCard {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Hold to drag")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        Text("Keep one finger still to press and drag, like Sofatap and Touchpad.")
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $draft.holdToDrag)
-                        .labelsHidden()
-                        .tint(.blue)
-                }
-                divider
-                sliderRow(
-                    title: "Drag Delay",
-                    value: $draft.dragDelay,
-                    range: 0.15...0.8,
-                    step: 0.05,
-                    valueText: String(format: "%.2fs", draft.dragDelay),
-                    description: "How long to hold before the left button is pressed for dragging."
-                )
-            }
+        HardwarePanelCard(title: "Drag") {
+            HardwareToggleRow(
+                title: "Hold to drag",
+                subtitle: "Hold one finger stationary to press left button and drag.",
+                isOn: $draft.holdToDrag
+            )
+            HardwareDivider()
+            customSliderRow(
+                title: "Drag Delay",
+                value: $draft.dragDelay,
+                range: 0.15...0.8,
+                step: 0.05,
+                valueText: String(format: "%.2fs", draft.dragDelay),
+                description: "Stationary threshold before drag lock engages."
+            )
         }
     }
 
     private var scrollAndZoom: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Scroll & Zoom")
-            settingCard {
-                sliderRow(
-                    title: "Scroll Sensitivity",
-                    value: $draft.scrollSensitivity,
-                    range: 0.2...2,
-                    step: 0.01,
-                    valueText: "\(Int((draft.scrollSensitivity * 100).rounded()))%",
-                    description: "Adjust how far content moves when you scroll with two fingers."
+        HardwarePanelCard(title: "Scroll") {
+            customSliderRow(
+                title: "Scroll Sensitivity",
+                value: $draft.scrollSensitivity,
+                range: 0.2...2,
+                step: 0.01,
+                valueText: "\(Int((draft.scrollSensitivity * 100).rounded()))%",
+                description: "Two-finger scroll travel distance."
+            )
+            HardwareDivider()
+            HardwareToggleRow(
+                title: "Natural scrolling",
+                subtitle: "Content moves in the same direction as your fingers.",
+                isOn: Binding(
+                    get: { draft.naturalScrolling },
+                    set: { draft.naturalScrolling = $0; draft.preset = .custom }
                 )
-                divider
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Natural scrolling")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        Text("Content follows your two-finger movement.")
-                            .font(.system(size: 12, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { draft.naturalScrolling },
-                        set: { draft.naturalScrolling = $0; draft.preset = .custom }
-                    ))
-                    .labelsHidden()
-                    .tint(.blue)
-                }
-            }
+            )
         }
     }
 
     private var appearance: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Appearance")
-            settingCard {
-                toggleRow(
-                    title: "Show touch indicator",
-                    description: "Draw a faint cyan dot under your finger.",
-                    isOn: $draft.showTouchIndicator
-                )
-                divider
-                toggleRow(
-                    title: "Haptic feedback",
-                    description: "A light tap when a click or right-click is sent.",
-                    isOn: $draft.hapticFeedback
-                )
-            }
+        HardwarePanelCard(title: "Feedback") {
+            HardwareToggleRow(
+                title: "Show touch indicator",
+                subtitle: "Render a subtle cyan reticle under finger contacts.",
+                isOn: $draft.showTouchIndicator
+            )
+            HardwareDivider()
+            HardwareToggleRow(
+                title: "Haptic feedback",
+                subtitle: "Tactile click impulse when sending trackpad clicks.",
+                isOn: $draft.hapticFeedback
+            )
         }
     }
 
-    // MARK: - Building blocks
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 18, weight: .semibold, design: .rounded))
-            .foregroundStyle(.primary)
-    }
-
-    private func settingCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            content()
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.white.opacity(0.075))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.065), lineWidth: 1)
-        )
-    }
-
-    private func sliderRow(
+    private func customSliderRow(
         title: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
@@ -327,47 +337,19 @@ struct TouchpadSettingsView: View {
         valueText: String,
         description: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                Spacer()
-                Text(valueText)
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(
+        HardwareSliderRow(
+            title: title,
+            valueText: valueText,
+            value: Binding(
                 get: { value.wrappedValue },
                 set: { newValue in
                     value.wrappedValue = newValue
                     draft.preset = .custom
                 }
-            ), in: range, step: step)
-            .tint(.blue)
-            Text(description)
-                .font(.system(size: 12, weight: .regular, design: .rounded))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func toggleRow(title: String, description: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                Text(description)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .tint(.blue)
-        }
-    }
-
-    private var divider: some View {
-        Divider().overlay(Color.white.opacity(0.08))
+            ),
+            range: range,
+            step: step,
+            subtitle: description
+        )
     }
 }

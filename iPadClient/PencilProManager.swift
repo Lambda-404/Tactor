@@ -21,8 +21,27 @@ enum SqueezeMode: String, CaseIterable, Identifiable {
 /// Owns the Pencil Pro interaction, haptics and squeeze routing.
 @MainActor
 final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDelegate {
-    @Published var squeezeMode: SqueezeMode = .macRightClick
-    @Published var gestureBindings: PencilGestureBindings = PencilGestureBindings()
+    private static let squeezeModeKey = "vpad.pencil.squeezeMode"
+    private static let gestureBindingsKey = "vpad.pencil.gestureBindings"
+
+    @Published var squeezeMode: SqueezeMode {
+        didSet {
+            UserDefaults.standard.set(squeezeMode.rawValue, forKey: Self.squeezeModeKey)
+        }
+    }
+    @Published var gestureBindings: PencilGestureBindings {
+        didSet {
+            if let data = try? JSONEncoder().encode(gestureBindings) {
+                UserDefaults.standard.set(data, forKey: Self.gestureBindingsKey)
+            }
+        }
+    }
+    /// Non-destructive per-app gesture binding override (in-memory only).
+    @Published var profileGestureBindingsOverride: PencilGestureBindings?
+
+    var effectiveGestureBindings: PencilGestureBindings {
+        profileGestureBindingsOverride ?? gestureBindings
+    }
     @Published var radialMenuCenter: CGPoint?
     @Published private(set) var lastEventMessage: String?
 
@@ -30,6 +49,24 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
     private var interaction: UIPencilInteraction?
     private var feedback: UICanvasFeedbackGenerator?
     private var eventClearTask: Task<Void, Never>?
+
+    override init() {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: Self.squeezeModeKey),
+           let savedMode = SqueezeMode(rawValue: raw) {
+            self.squeezeMode = savedMode
+        } else {
+            self.squeezeMode = .macRightClick
+        }
+
+        if let data = defaults.data(forKey: Self.gestureBindingsKey),
+           let savedBindings = try? JSONDecoder().decode(PencilGestureBindings.self, from: data) {
+            self.gestureBindings = savedBindings
+        } else {
+            self.gestureBindings = PencilGestureBindings()
+        }
+        super.init()
+    }
 
     func attach(to canvas: HybridCanvasView) {
         if let oldCanvas = self.canvas, let interaction {
@@ -48,18 +85,23 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
         )
     }
 
+    func cancelActiveCanvasInputs() {
+        canvas?.cancelAllActiveInputs()
+    }
+
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         NSLog("VPAD_PENCIL tap")
         let location = tap.hoverPose?.location ?? .zero
         feedback?.pathCompleted(at: location)
 
-        switch gestureBindings.doubleTapAction {
+        let bindings = effectiveGestureBindings
+        switch bindings.doubleTapAction {
         case .toggleTool("eraser"):
             showEvent("Double-tap → Eraser (E)")
             UDPClient.shared.send(VPadPacket.stylusDoubleTap(modifiers: ModifierState.shared.snapshot()))
         default:
-            showEvent("Double-tap → \(gestureBindings.doubleTapAction.title)")
-            execute(gestureBindings.doubleTapAction)
+            showEvent("Double-tap → \(bindings.doubleTapAction.title)")
+            execute(bindings.doubleTapAction)
         }
     }
 
@@ -92,8 +134,9 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
             showEvent("Squeeze → Radial palette")
             radialMenuCenter = location
         case .customAction:
-            showEvent("Squeeze → \(gestureBindings.squeezeAction.title)")
-            execute(gestureBindings.squeezeAction)
+            let action = effectiveGestureBindings.squeezeAction
+            showEvent("Squeeze → \(action.title)")
+            execute(action)
         }
     }
 

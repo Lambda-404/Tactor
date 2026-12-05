@@ -153,7 +153,7 @@ struct MacHostApp: App {
         Window("Tablet Mapping", id: AreaMappingView.windowID) {
             AreaMappingView()
         }
-        .defaultSize(width: 480, height: 380)
+        .defaultSize(width: 680, height: 740)
     }
 }
 
@@ -170,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         AccessibilityManager.shared.start()
         ActiveAppObserver.shared.start()
+        _ = AreaMappingViewModel.shared
         UDPServer.shared.start()
         TCPServer.shared.start()
         HostBeacon.shared.start()

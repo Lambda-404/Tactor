@@ -178,8 +178,8 @@ final class ReliableStateTests: XCTestCase {
         // 3. Client sends Pen Up
         simulatedTime += 0.008
         let penUp = VPadPacket.stylusStroke(x: 0.3, y: 0.4, pressure: 0.0, tiltX: 0, tiltY: 0, rollAngle: 0, phase: .ended)
-        let (_, upSeq) = clientCrypto.sealUDPWithSeq(penUp)!
-        clientResendEngine.onPacketSent(penUp, seq: upSeq, now: simulatedTime)
+        let (upEnv, upSeq) = clientCrypto.sealUDPWithSeq(penUp)!
+        clientResendEngine.onPacketSent(penUp, seq: upSeq, sealedEnvelope: upEnv, now: simulatedTime)
         XCTAssertEqual(clientResendEngine.pendingCount, 1)
 
         // >>> SIMULATED NETWORK DROP <<<
@@ -187,17 +187,15 @@ final class ReliableStateTests: XCTestCase {
         // Host has NOT received pen up yet!
         XCTAssertEqual(hostCrypto.highestSequenceNumber, moveSeq)
 
-        // 4. Timer advances past resendInterval: Client triggers retransmission!
+        // 4. Timer advances past resendInterval: Client triggers retransmission with same sealedEnvelope & seq!
         simulatedTime += 0.016
-        guard let retransmittedPenUp = clientResendEngine.nextResendPacket(now: simulatedTime) else {
-            XCTFail("Resend engine should have provided penUp for retransmission")
+        guard let resendItem = clientResendEngine.nextResendItem(now: simulatedTime),
+              let retransmitEnv = resendItem.sealedEnvelope else {
+            XCTFail("Resend engine should have provided cached sealedEnvelope for retransmission")
             return
         }
-        XCTAssertEqual(retransmittedPenUp.phase, Phase.ended.rawValue)
-
-        // Retransmitted packet is sealed with a fresh sequence number
-        let (retransmitEnv, retransmitSeq) = clientCrypto.sealUDPWithSeq(retransmittedPenUp)!
-        XCTAssertGreaterThan(retransmitSeq, upSeq)
+        XCTAssertEqual(resendItem.packet.phase, Phase.ended.rawValue)
+        XCTAssertEqual(retransmitEnv, upEnv)
 
         // Retransmitted packet successfully reaches Host!
         guard let hostReceivedUp = hostCrypto.openUDP(retransmitEnv) else {
@@ -205,10 +203,10 @@ final class ReliableStateTests: XCTestCase {
             return
         }
         XCTAssertEqual(hostReceivedUp.phase, Phase.ended.rawValue)
-        XCTAssertEqual(hostCrypto.highestSequenceNumber, retransmitSeq)
+        XCTAssertEqual(hostCrypto.highestSequenceNumber, upSeq)
 
-        // Host generates cumulative ACK for retransmitSeq
-        let upAck = VPadPacket.hostAck(cumulativeSeq: retransmitSeq)
+        // Host generates cumulative ACK for upSeq
+        let upAck = VPadPacket.hostAck(cumulativeSeq: upSeq)
         let upAckEnv = hostCrypto.sealUDP(upAck)!
 
         // Client receives ACK and clears pending queue
@@ -220,5 +218,58 @@ final class ReliableStateTests: XCTestCase {
         XCTAssertEqual(clientResendEngine.pendingCount, 0)
 
         // Stroke completed reliably despite initial packet loss
+    }
+
+    func testDuplicateRetransmitAfterLostAckReturnsDuplicateWithoutReinject() throws {
+        let hostIdentity = IdentityKey()
+        let clientIdentity = IdentityKey()
+        let sessionID: UInt32 = 0xCAFEBABE
+
+        let (clientHello, clientState) = try VPadHandshake.initiateClient(clientIdentity: clientIdentity)
+        let (serverAck, hostSession) = try VPadHandshake.respondServer(
+            clientPayload: clientHello,
+            serverIdentity: hostIdentity,
+            allowedClientIdentities: [clientIdentity.publicKeyData],
+            sessionID: sessionID
+        )
+        let clientSession = try VPadHandshake.completeClient(
+            state: clientState,
+            ackPayload: serverAck,
+            pinnedServerIdentity: hostIdentity.publicKeyData
+        )
+
+        let clientCrypto = SessionCrypto(session: clientSession, role: .client)
+        let hostCrypto = SessionCrypto(session: hostSession, role: .host)
+        let resendEngine = StateResendEngine(config: .init(maxResends: 4, resendInterval: 0.015))
+
+        let shortcut = VPadPacket.keyShortcut(keyCode: VPadKeycode.z, modifiers: ModifierMask.command.rawValue)
+        let (env, seq) = try XCTUnwrap(clientCrypto.sealUDPWithSeq(shortcut))
+        resendEngine.onPacketSent(shortcut, seq: seq, sealedEnvelope: env, now: 10.0)
+
+        // First delivery is accepted and injected.
+        switch hostCrypto.openUDPWithOutcome(env) {
+        case .accepted(let packet):
+            XCTAssertEqual(packet, shortcut)
+        default:
+            XCTFail("Expected initial shortcut packet to be accepted")
+        }
+
+        // Suppose hostAck was lost; client retransmits exact cached envelope.
+        let resendItem = try XCTUnwrap(resendEngine.nextResendItem(now: 10.02))
+        let resendEnv = try XCTUnwrap(resendItem.sealedEnvelope)
+        XCTAssertEqual(resendEnv, env)
+
+        switch hostCrypto.openUDPWithOutcome(resendEnv) {
+        case .duplicate(let dupSeq, let dupPacket):
+            XCTAssertEqual(dupSeq, seq)
+            XCTAssertEqual(dupPacket, shortcut)
+        default:
+            XCTFail("Expected authenticated retransmit to yield .duplicate")
+        }
+
+        // Forged/tampered duplicate with same seq must be rejected (no ACK reflection).
+        var forged = env
+        forged[20] ^= 0xFF
+        XCTAssertEqual(hostCrypto.openUDPWithOutcome(forged), .rejected)
     }
 }

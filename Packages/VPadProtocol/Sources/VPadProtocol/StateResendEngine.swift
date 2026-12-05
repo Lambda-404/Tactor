@@ -16,17 +16,20 @@ public final class StateResendEngine: @unchecked Sendable {
     public struct PendingStateEvent: Sendable, Equatable {
         public let packet: VPadPacket
         public let initialSeq: UInt64
+        public let sealedEnvelope: Data?
         public var attemptsRemaining: Int
         public var nextResendTime: TimeInterval
 
         public init(
             packet: VPadPacket,
             initialSeq: UInt64,
+            sealedEnvelope: Data? = nil,
             attemptsRemaining: Int,
             nextResendTime: TimeInterval
         ) {
             self.packet = packet
             self.initialSeq = initialSeq
+            self.sealedEnvelope = sealedEnvelope
             self.attemptsRemaining = attemptsRemaining
             self.nextResendTime = nextResendTime
         }
@@ -58,6 +61,7 @@ public final class StateResendEngine: @unchecked Sendable {
     public func onPacketSent(
         _ packet: VPadPacket,
         seq: UInt64,
+        sealedEnvelope: Data? = nil,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
         guard packet.isStateEvent else { return }
@@ -72,6 +76,7 @@ public final class StateResendEngine: @unchecked Sendable {
         let record = PendingStateEvent(
             packet: packet,
             initialSeq: seq,
+            sealedEnvelope: sealedEnvelope,
             attemptsRemaining: config.maxResends,
             nextResendTime: now + config.resendInterval
         )
@@ -86,11 +91,11 @@ public final class StateResendEngine: @unchecked Sendable {
         pending.removeAll { $0.initialSeq <= cumulativeAckSeq }
     }
 
-    /// Returns any pending state event that is ready for retransmission.
-    /// Updates its next resend time and decrements remaining attempts.
-    public func nextResendPacket(
+    /// Returns any pending state event item (including cached sealed datagram) that is ready
+    /// for retransmission. Updates its next resend time and decrements remaining attempts.
+    public func nextResendItem(
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
-    ) -> VPadPacket? {
+    ) -> PendingStateEvent? {
         lock.lock()
         defer { lock.unlock() }
 
@@ -101,11 +106,19 @@ public final class StateResendEngine: @unchecked Sendable {
             if pending[i].attemptsRemaining > 0 && now >= pending[i].nextResendTime {
                 pending[i].attemptsRemaining -= 1
                 pending[i].nextResendTime = now + config.resendInterval
-                return pending[i].packet
+                return pending[i]
             }
         }
 
         return nil
+    }
+
+    /// Returns any pending state event that is ready for retransmission.
+    /// Updates its next resend time and decrements remaining attempts.
+    public func nextResendPacket(
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> VPadPacket? {
+        nextResendItem(now: now)?.packet
     }
 
     /// Resets all pending state (e.g. on session disconnect).

@@ -236,6 +236,13 @@ public struct SessionStats: Equatable, Sendable {
     }
 }
 
+/// Outcome of authenticating and replay-checking an incoming UDP datagram.
+public enum UDPOpenOutcome: Sendable, Equatable {
+    case accepted(VPadPacket)
+    case duplicate(seq: UInt64, packet: VPadPacket)
+    case rejected
+}
+
 /// Which side of the session owns this `SessionCrypto`; determines the nonce
 /// direction discriminators used for sealing and opening.
 public enum SessionRole: Sendable, Equatable {
@@ -350,6 +357,15 @@ public final class SessionCrypto: @unchecked Sendable {
     }
 
     public func openUDP(_ envelope: Data) -> VPadPacket? {
+        switch openUDPWithOutcome(envelope) {
+        case .accepted(let packet):
+            return packet
+        case .duplicate, .rejected:
+            return nil
+        }
+    }
+
+    public func openUDPWithOutcome(_ envelope: Data) -> UDPOpenOutcome {
         lock.lock()
         defer { lock.unlock() }
 
@@ -359,13 +375,10 @@ public final class SessionCrypto: @unchecked Sendable {
                   id == sessionID,
                   let seq = envelope.readUInt64BE(at: 4) else {
                 dropped += 1
-                return nil
+                return .rejected
             }
 
-            guard replayWindow.canAccept(seq) else {
-                dropped += 1
-                return nil
-            }
+            let isDuplicateOrStale = !replayWindow.canAccept(seq)
 
             guard let (_, packet) = try? crypto.openPacketV2(
                 envelope,
@@ -373,25 +386,27 @@ public final class SessionCrypto: @unchecked Sendable {
                 using: receiveKey
             ) else {
                 dropped += 1
-                return nil
+                return .rejected
+            }
+
+            if isDuplicateOrStale {
+                dropped += 1
+                return .duplicate(seq: seq, packet: packet)
             }
 
             _ = replayWindow.checkAndAdvance(seq)
             lastUDPCounter = seq
             received += 1
-            return packet
+            return .accepted(packet)
         } else {
             guard envelope.count == VPadConstants.udpEnvelopeSize,
                   let metadata = crypto.parseNonce(envelope),
                   metadata.direction == udpReceiveDirection else {
                 dropped += 1
-                return nil
+                return .rejected
             }
 
-            if let last = lastUDPCounter, metadata.counter <= last {
-                dropped += 1
-                return nil
-            }
+            let isDuplicateOrStale = lastUDPCounter.map { metadata.counter <= $0 } ?? false
 
             guard let packet = try? crypto.openPacket(
                 envelope,
@@ -400,7 +415,12 @@ public final class SessionCrypto: @unchecked Sendable {
                 counter: metadata.counter
             ) else {
                 dropped += 1
-                return nil
+                return .rejected
+            }
+
+            if isDuplicateOrStale {
+                dropped += 1
+                return .duplicate(seq: metadata.counter, packet: packet)
             }
 
             if let last = lastUDPCounter, metadata.counter > last + 1 {
@@ -408,7 +428,7 @@ public final class SessionCrypto: @unchecked Sendable {
             }
             lastUDPCounter = metadata.counter
             received += 1
-            return packet
+            return .accepted(packet)
         }
     }
 

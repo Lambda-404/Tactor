@@ -198,6 +198,34 @@ final class SafetyGestureState: ObservableObject {
 
 // MARK: - Gesture engine
 
+enum GestureToken: String, CaseIterable, Identifiable, Sendable {
+    case tap3 = "3-tap"
+    case tap4 = "4-tap"
+    case tap5 = "5-tap"
+    case swipe4Up = "4-up"
+    case swipe4Down = "4-down"
+    case swipe4Left = "4-left"
+    case swipe4Right = "4-right"
+    case pinch5 = "5-pinch"
+    case spread5 = "5-spread"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tap3: return "3-finger tap"
+        case .tap4: return "4-finger tap"
+        case .tap5: return "5-finger tap"
+        case .swipe4Up: return "4-finger swipe up"
+        case .swipe4Down: return "4-finger swipe down"
+        case .swipe4Left: return "4-finger swipe left"
+        case .swipe4Right: return "4-finger swipe right"
+        case .pinch5: return "5-finger pinch"
+        case .spread5: return "5-finger spread"
+        }
+    }
+}
+
 struct GesturePattern: Codable, Identifiable, Sendable, Equatable {
     let id: UInt16
     let tokens: [String]
@@ -215,7 +243,7 @@ struct GesturePattern: Codable, Identifiable, Sendable, Equatable {
 ///   3-finger movement is discarded (iPadOS would claim it)
 ///   3-finger stationary tap → Look Up
 @MainActor
-final class GestureEngine {
+final class GestureEngine: ObservableObject {
     static let shared = GestureEngine()
 
     struct Binding: Identifiable, Sendable {
@@ -238,8 +266,16 @@ final class GestureEngine {
     private static let tapSlop: CGFloat = 4
     private static let swipeThreshold: CGFloat = 60
     private static let pinchThreshold: CGFloat = 80
+    private static let sequenceWindow: TimeInterval = 1.4
 
-    private(set) var patterns: [GesturePattern]
+    static let defaultPatterns: [GesturePattern] = [
+        GesturePattern(id: VPadConstants.defaultGestureCommandTab, tokens: [GestureToken.tap4.rawValue]),
+        GesturePattern(id: VPadConstants.defaultGestureDarkMode, tokens: [GestureToken.tap5.rawValue]),
+        GesturePattern(id: VPadConstants.defaultGestureTerminal, tokens: [GestureToken.swipe4Up.rawValue, GestureToken.swipe4Down.rawValue])
+    ]
+
+    @Published private(set) var patterns: [GesturePattern]
+    @Published private(set) var lastTriggeredGestureID: UInt16?
 
     private var active = false
     private var fingerCount = 0
@@ -250,6 +286,7 @@ final class GestureEngine {
     private var dragging = false
     private var threeFingerMoved = false
     private var lastTriggerTime: TimeInterval = 0
+    private var recentTokens: [(token: String, time: TimeInterval)] = []
 
     private init() {
         patterns = Self.loadPatterns()
@@ -360,17 +397,26 @@ final class GestureEngine {
                 let dx = centroid.x - startCentroid.x
                 let dy = centroid.y - startCentroid.y
                 if abs(dx) >= abs(dy) * 1.3 {
-                    perform(dx < 0 ? .desktopLeft : .desktopRight)
+                    let token = dx < 0 ? GestureToken.swipe4Left.rawValue : GestureToken.swipe4Right.rawValue
+                    if !matchAndTriggerPattern(token: token) {
+                        perform(dx < 0 ? .desktopLeft : .desktopRight)
+                    }
                     triggered = true
                 } else if abs(dy) >= abs(dx) * 1.3 {
-                    perform(dy < 0 ? .missionControl : .appExpose)
+                    let token = dy < 0 ? GestureToken.swipe4Up.rawValue : GestureToken.swipe4Down.rawValue
+                    if !matchAndTriggerPattern(token: token) {
+                        perform(dy < 0 ? .missionControl : .appExpose)
+                    }
                     triggered = true
                 }
             case 5:
                 guard !triggered else { break }
                 let delta = spread - startSpread
                 if abs(delta) > Self.pinchThreshold {
-                    perform(delta > 0 ? .showDesktop : .launchpad)
+                    let token = delta > 0 ? GestureToken.spread5.rawValue : GestureToken.pinch5.rawValue
+                    if !matchAndTriggerPattern(token: token) {
+                        perform(delta > 0 ? .showDesktop : .launchpad)
+                    }
                     triggered = true
                 }
             default:
@@ -393,8 +439,19 @@ final class GestureEngine {
         if dragging {
             sendTrackpadClick(phase: .ended)
             dragging = false
-        } else if !triggered, fingerCount == 3, !threeFingerMoved {
-            perform(.lookUp)
+        } else if !triggered, !threeFingerMoved {
+            switch fingerCount {
+            case 3:
+                if !matchAndTriggerPattern(token: GestureToken.tap3.rawValue) {
+                    perform(.lookUp)
+                }
+            case 4 where GuidedAccessMonitor.shared.isEnabled:
+                _ = matchAndTriggerPattern(token: GestureToken.tap4.rawValue)
+            case 5 where GuidedAccessMonitor.shared.isEnabled:
+                _ = matchAndTriggerPattern(token: GestureToken.tap5.rawValue)
+            default:
+                break
+            }
         }
         reset()
     }
@@ -406,6 +463,44 @@ final class GestureEngine {
             dragging = false
         }
         reset()
+    }
+
+    // MARK: - Custom gesture matching
+
+    func triggerCustomGesture(id: UInt16) {
+        send(VPadPacket.customGesture(id: id, phase: .began))
+        haptic()
+        lastTriggeredGestureID = id
+    }
+
+    private func matchAndTriggerPattern(token: String) -> Bool {
+        let now = CACurrentMediaTime()
+        recentTokens.removeAll { now - $0.time > Self.sequenceWindow }
+        recentTokens.append((token, now))
+        let maxLen = max(patterns.map(\.tokens.count).max() ?? 1, 4)
+        if recentTokens.count > maxLen {
+            recentTokens.removeFirst(recentTokens.count - maxLen)
+        }
+
+        let multiMatches = patterns
+            .filter { $0.tokens.count > 1 && $0.tokens.count <= recentTokens.count }
+            .sorted { $0.tokens.count > $1.tokens.count }
+
+        for pattern in multiMatches {
+            let tail = recentTokens.suffix(pattern.tokens.count).map(\.token)
+            if tail == pattern.tokens {
+                recentTokens.removeAll()
+                triggerCustomGesture(id: pattern.id)
+                return true
+            }
+        }
+
+        if let single = patterns.first(where: { $0.tokens == [token] }) {
+            triggerCustomGesture(id: single.id)
+            return true
+        }
+
+        return false
     }
 
     // MARK: - Actions
@@ -493,9 +588,11 @@ final class GestureEngine {
     // MARK: - Persistence
 
     private static func loadPatterns() -> [GesturePattern] {
-        guard let data = UserDefaults.standard.data(forKey: patternsKey),
-              let decoded = try? JSONDecoder().decode([GesturePattern].self, from: data) else {
-            return []
+        guard let data = UserDefaults.standard.data(forKey: patternsKey) else {
+            return defaultPatterns
+        }
+        guard let decoded = try? JSONDecoder().decode([GesturePattern].self, from: data) else {
+            return defaultPatterns
         }
         return decoded
     }
@@ -505,5 +602,27 @@ final class GestureEngine {
         if let data = try? JSONEncoder().encode(newPatterns) {
             UserDefaults.standard.set(data, forKey: Self.patternsKey)
         }
+    }
+
+    func upsertPattern(_ pattern: GesturePattern) {
+        var next = patterns
+        if let idx = next.firstIndex(where: { $0.id == pattern.id }) {
+            next[idx] = pattern
+        } else {
+            next.append(pattern)
+            next.sort { $0.id < $1.id }
+        }
+        setPatterns(next)
+    }
+
+    func removePattern(id: UInt16) {
+        var next = patterns
+        next.removeAll { $0.id == id }
+        setPatterns(next)
+    }
+
+    func resetPatternsToDefaults() {
+        UserDefaults.standard.removeObject(forKey: Self.patternsKey)
+        patterns = Self.defaultPatterns
     }
 }

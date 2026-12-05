@@ -75,24 +75,80 @@ final class AreaMappingTests: XCTestCase {
         XCTAssertEqual(p.y, 999.0, accuracy: 0.5)
     }
 
-    func testAspectRatioLockLetterboxing() {
-        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080) // 16:9 = 1.777
-        let cfg = AreaMappingConfiguration(lockAspectRatio: true, tabletAspectRatio: 4.0 / 3.0) // 1.333
+    func testForceProportionsCropsTabletDeadZoneScreenWider() {
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080) // 16:9 = 1.777...
+        let cfg = AreaMappingConfiguration(lockAspectRatio: true, tabletAspectRatio: 4.0 / 3.0) // 1.333...
 
-        // Expected target width = 1080 * (4/3) = 1440
-        // Expected target height = 1080
-        // Offset X = (1920 - 1440) / 2 = 240
-        let origin = cfg.map(normalizedX: 0.0, normalizedY: 0.0, displayBounds: display)
-        XCTAssertEqual(origin.x, 240.0, accuracy: 0.5)
+        // Screen (16:9) is wider than tablet (4:3): keep full width, crop top & bottom symmetrically.
+        // activeHeight = (4/3) / (16/9) = 0.75 -> y in [0.125, 0.875]
+        let activeRect = cfg.activeTabletRect(for: display)
+        XCTAssertEqual(activeRect.origin.x, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.origin.y, 0.125, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.width, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.height, 0.75, accuracy: 0.0001)
+
+        // Top & bottom edges of active region hit top & bottom of screen; dead zone clamps cleanly.
+        let activeTopLeft = cfg.map(normalizedX: 0.0, normalizedY: 0.125, displayBounds: display)
+        XCTAssertEqual(activeTopLeft.x, 0.0, accuracy: 0.5)
+        XCTAssertEqual(activeTopLeft.y, 0.0, accuracy: 0.5)
+
+        let deadTopLeft = cfg.map(normalizedX: 0.0, normalizedY: 0.0, displayBounds: display)
+        XCTAssertEqual(deadTopLeft.x, 0.0, accuracy: 0.5)
+        XCTAssertEqual(deadTopLeft.y, 0.0, accuracy: 0.5)
+
+        let activeBottomRight = cfg.map(normalizedX: 1.0, normalizedY: 0.875, displayBounds: display)
+        XCTAssertEqual(activeBottomRight.x, 1919.0, accuracy: 0.5)
+        XCTAssertEqual(activeBottomRight.y, 1079.0, accuracy: 0.5)
+
+        // Verify 1:1 physical circle preservation: equal physical dx & dy on tablet produce equal pixel dX & dY.
+        let p0 = cfg.map(normalizedX: 0.5, normalizedY: 0.5, displayBounds: display)
+        let px = cfg.map(normalizedX: 0.5 + 0.1, normalizedY: 0.5, displayBounds: display)
+        let py = cfg.map(normalizedX: 0.5, normalizedY: 0.5 + 0.1 * (4.0 / 3.0), displayBounds: display)
+        let screenDeltaX = abs(px.x - p0.x)
+        let screenDeltaY = abs(py.y - p0.y)
+        XCTAssertEqual(screenDeltaX, screenDeltaY, accuracy: 1.0)
+    }
+
+    func testForceProportionsCropsTabletDeadZoneTabletWider() {
+        let display = CGRect(x: 0, y: 0, width: 1200, height: 900) // 4:3 = 1.333...
+        let cfg = AreaMappingConfiguration(
+            tabletAspectRatio: 16.0 / 9.0,
+            mappingMode: .forceProportions
+        )
+
+        // Tablet (16:9) is wider than screen (4:3): keep full height, crop left & right symmetrically.
+        // activeWidth = (4/3) / (16/9) = 0.75 -> x in [0.125, 0.875]
+        let activeRect = cfg.activeTabletRect(for: display)
+        XCTAssertEqual(activeRect.origin.x, 0.125, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.origin.y, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.width, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(activeRect.height, 1.0, accuracy: 0.0001)
+
+        let activeOrigin = cfg.map(normalizedX: 0.125, normalizedY: 0.0, displayBounds: display)
+        XCTAssertEqual(activeOrigin.x, 0.0, accuracy: 0.5)
+        XCTAssertEqual(activeOrigin.y, 0.0, accuracy: 0.5)
+
+        let activeEnd = cfg.map(normalizedX: 0.875, normalizedY: 1.0, displayBounds: display)
+        XCTAssertEqual(activeEnd.x, 1199.0, accuracy: 0.5)
+        XCTAssertEqual(activeEnd.y, 899.0, accuracy: 0.5)
+    }
+
+    func testTabletPortionSubRegionMapping() {
+        let display = CGRect(x: 0, y: 0, width: 2000, height: 1000)
+        let portion = MappingRegion.centered(scale: 0.5) // x: 0.25..0.75, y: 0.25..0.75
+        let cfg = AreaMappingConfiguration(
+            mappingMode: .fullArea,
+            screenScope: .allDisplays,
+            tabletPortion: portion
+        )
+
+        let origin = cfg.map(normalizedX: 0.25, normalizedY: 0.25, displayBounds: display)
+        XCTAssertEqual(origin.x, 0.0, accuracy: 0.5)
         XCTAssertEqual(origin.y, 0.0, accuracy: 0.5)
 
-        let farRight = cfg.map(normalizedX: 1.0, normalizedY: 1.0, displayBounds: display)
-        XCTAssertEqual(farRight.x, 240.0 + 1439.0, accuracy: 0.5)
-        XCTAssertEqual(farRight.y, 1079.0, accuracy: 0.5)
-
-        let center = cfg.map(normalizedX: 0.5, normalizedY: 0.5, displayBounds: display)
-        XCTAssertEqual(center.x, 959.5, accuracy: 0.5)
-        XCTAssertEqual(center.y, 539.5, accuracy: 0.5)
+        let end = cfg.map(normalizedX: 0.75, normalizedY: 0.75, displayBounds: display)
+        XCTAssertEqual(end.x, 1999.0, accuracy: 0.5)
+        XCTAssertEqual(end.y, 999.0, accuracy: 0.5)
     }
 
     func testCustomSubregionMapping() {
@@ -109,18 +165,35 @@ final class AreaMappingTests: XCTestCase {
         XCTAssertEqual(end.y, 699.0, accuracy: 0.5)
     }
 
-    func testCodableRoundTrip() throws {
+    func testCodableRoundTripAndLegacyDecode() throws {
         let original = AreaMappingConfiguration(
             targetDisplayID: 12345,
             customRegion: MappingRegion(x: 50, y: 60, width: 700, height: 800),
             lockAspectRatio: true,
             tabletAspectRatio: 1.43,
             rotation: .rotation90,
-            isLeftHanded: true
+            isLeftHanded: true,
+            mappingMode: .forceProportions,
+            screenScope: .specificDisplay,
+            tabletPortion: MappingRegion(x: 0.1, y: 0.2, width: 0.7, height: 0.6)
         )
 
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(AreaMappingConfiguration.self, from: data)
         XCTAssertEqual(original, decoded)
+
+        let legacyJSON = """
+        {
+          "targetDisplayID": 99,
+          "lockAspectRatio": true,
+          "tabletAspectRatio": 1.6,
+          "rotation": 180,
+          "isLeftHanded": false
+        }
+        """.data(using: .utf8)!
+        let legacyDecoded = try JSONDecoder().decode(AreaMappingConfiguration.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.mappingMode, .forceProportions)
+        XCTAssertEqual(legacyDecoded.screenScope, .specificDisplay)
+        XCTAssertEqual(legacyDecoded.targetDisplayID, 99)
     }
 }

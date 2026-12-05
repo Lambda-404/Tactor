@@ -49,7 +49,7 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
             squeezeAction: .key(KeyCombo(keyCode: 49)), // Space / Hand tool
             doubleTapAction: .toggleTool("eraser")
         ),
-        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: 0x0100))] // Cmd+Z
+        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))] // Cmd+Z
     )
 
     public static let krita = Profile(
@@ -62,7 +62,7 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
             squeezeAction: .key(KeyCombo(keyCode: 49)), // Space / Pan
             doubleTapAction: .toggleTool("eraser")
         ),
-        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: 0x0100))] // Cmd+Z
+        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))] // Cmd+Z
     )
 
     public static let blender = Profile(
@@ -75,7 +75,7 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
             squeezeAction: .key(KeyCombo(keyCode: 53)), // Esc
             doubleTapAction: .key(KeyCombo(keyCode: 48)) // Tab
         ),
-        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: 0x0100))] // Cmd+Z
+        functionKeyActions: [1: .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))] // Cmd+Z
     )
 
     public static let defaultProfiles: [Profile] = [
@@ -107,5 +107,10 @@ public struct ProfileStore: Sendable, Codable, Equatable {
         } else {
             profiles.append(profile)
         }
+    }
+
+    public mutating func removeProfile(bundleIdentifier: String) {
+        guard bundleIdentifier != "*" else { return }
+        profiles.removeAll { $0.bundleIdentifier == bundleIdentifier }
     }
 }

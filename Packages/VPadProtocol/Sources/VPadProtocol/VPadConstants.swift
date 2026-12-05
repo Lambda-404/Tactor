@@ -105,6 +105,12 @@ public enum FrameType: UInt8, Sendable, CaseIterable {
     case inputPacket = 0x08
     /// Per-app profile sync (§4.3): active macOS frontmost application bundle ID.
     case activeApplication = 0x09
+    /// Encrypted TCP control frame from iPad to MacHost carrying JSON-encoded
+    /// `AreaMappingConfiguration`, or an empty body to restore MacHost's base area mapping.
+    case areaMappingUpdate = 0x0A
+    /// Encrypted TCP control frame from MacHost to iPad carrying JSON-encoded
+    /// `DisplayMetricsPayload` with active display bounds and resolved mapping configuration.
+    case displayMetrics = 0x16
     case fileHeader = 0x30
     case fileChunk = 0x31
     case fileTrailer = 0x32
@@ -125,6 +131,8 @@ public enum ProtocolErrorCode: UInt8, Sendable, CaseIterable {
     case malformedFrame = 0x02
     case cancelled = 0x03
     case internalError = 0x04
+    case hostBusy = 0x05
+    case pairingRequired = 0x06
 }
 
 // MARK: - Constants

@@ -17,8 +17,12 @@ final class UDPClient: @unchecked Sendable {
     private var isStarted = false
     private var transportMode: TransportMode = .automatic
     private var manualHost = ""
+    private var preferredServiceName: String?
+    private var preferredHost: String?
+    private var connectedServiceName: String?
     private var browserGeneration = 0
     private var session: SessionCrypto?
+    private var rekeyNotified = false
     private var usbSender: (@Sendable (VPadPacket) -> Void)?
     private var pendingSends = 0
     private let resendEngine = StateResendEngine()
@@ -33,7 +37,8 @@ final class UDPClient: @unchecked Sendable {
     private var lastY: Float32 = 0
     private var lastPressure: Float32 = 0
 
-    var onPongReceived: ((_ clientTimestamp: UInt64, _ hostTimestamp: UInt64, _ pingId: UInt16) -> Void)?
+    var onPongReceived: (@Sendable (_ clientTimestamp: UInt64, _ hostTimestamp: UInt64, _ pingId: UInt16) -> Void)?
+    var onRekeyNeeded: (@Sendable () -> Void)?
 
     private init() {}
 
@@ -63,6 +68,9 @@ final class UDPClient: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             self.isStarted = false
+            self.preferredServiceName = nil
+            self.preferredHost = nil
+            self.connectedServiceName = nil
             self.browserGeneration += 1
             self.resendTimer?.cancel()
             self.resendTimer = nil
@@ -75,14 +83,35 @@ final class UDPClient: @unchecked Sendable {
         }
     }
 
+    func setPreferredTarget(serviceName: String?, host: String?) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.preferredServiceName = serviceName
+            self.preferredHost = host
+            guard self.isStarted, self.transportMode == .automatic else { return }
+            if let serviceName, self.connectedServiceName != serviceName {
+                self.connection?.cancel()
+                self.connection = nil
+                self.connectedServiceName = nil
+                self.browser?.cancel()
+                self.browser = nil
+                self.startBrowserLocked()
+            }
+        }
+    }
+
     func setSession(_ session: SessionCrypto?) {
         sessionLock.lock()
         self.session = session
+        self.rekeyNotified = false
         let hasSession = session != nil
         sessionLock.unlock()
 
         queue.async { [weak self] in
             guard let self else { return }
+            self.resendTimer?.cancel()
+            self.resendTimer = nil
+            self.resendEngine.reset()
             if hasSession {
                 self.startHeartbeatTimer()
             } else {
@@ -123,9 +152,12 @@ final class UDPClient: @unchecked Sendable {
             sessionLock.unlock()
             return
         }
-        guard pendingSends < Self.pendingLimit(for: packet) else {
-            sessionLock.unlock()
-            return
+        let isState = packet.isStateEvent
+        if !isState {
+            guard pendingSends < Self.pendingLimit(for: packet) else {
+                sessionLock.unlock()
+                return
+            }
         }
         pendingSends += 1
         sessionLock.unlock()
@@ -140,8 +172,20 @@ final class UDPClient: @unchecked Sendable {
                 self.finishSend()
                 return
             }
-            if packet.isStateEvent {
-                self.resendEngine.onPacketSent(packet, seq: seq)
+            if session.isNearRekeyThreshold {
+                self.sessionLock.lock()
+                let shouldNotify = !self.rekeyNotified
+                if shouldNotify {
+                    self.rekeyNotified = true
+                }
+                self.sessionLock.unlock()
+                if shouldNotify {
+                    self.log.notice("session sequence approaching overflow; requesting rekey")
+                    self.onRekeyNeeded?()
+                }
+            }
+            if isState {
+                self.resendEngine.onPacketSent(packet, seq: seq, sealedEnvelope: envelope)
                 self.ensureResendTimerRunning()
             }
             connection.send(content: envelope, completion: .contentProcessed { [weak self] error in
@@ -240,9 +284,25 @@ final class UDPClient: @unchecked Sendable {
         }
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self,
-                  generation == self.browserGeneration,
-                  let result = results.first else {
+                  generation == self.browserGeneration else {
                 return
+            }
+            let matched: NWBrowser.Result?
+            if let preferred = self.preferredServiceName {
+                matched = results.first { result in
+                    if case let .service(name, _, _, _) = result.endpoint {
+                        return name == preferred
+                    }
+                    return false
+                }
+            } else {
+                matched = results.first
+            }
+            guard let result = matched else { return }
+            if case let .service(name, _, _, _) = result.endpoint {
+                self.connectedServiceName = name
+            } else {
+                self.connectedServiceName = nil
             }
             self.connectLocked(to: result.endpoint, parameters: parameters)
         }
@@ -354,8 +414,10 @@ final class UDPClient: @unchecked Sendable {
         sessionLock.unlock()
         guard let currentSession else { return }
 
-        if let resend = resendEngine.nextResendPacket() {
-            if let (envelope, _) = currentSession.sealUDPWithSeq(resend) {
+        if let item = resendEngine.nextResendItem() {
+            if let envelope = item.sealedEnvelope {
+                connection.send(content: envelope, completion: .idempotent)
+            } else if let (envelope, _) = currentSession.sealUDPWithSeq(item.packet) {
                 connection.send(content: envelope, completion: .idempotent)
             }
         }
@@ -427,6 +489,34 @@ final class UDPClient: @unchecked Sendable {
     private func stopHeartbeatTimer() {
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
+    }
+
+    func sendImmediateResetHeartbeat() {
+        sessionLock.lock()
+        resetClientStateLocked()
+        let sender = usbSender
+        let currentSession = session
+        let packet = VPadPacket.heartbeat(
+            penDown: false,
+            inProximity: false,
+            buttonMask: 0,
+            modifiers: 0,
+            x: lastX,
+            y: lastY,
+            pressure: 0
+        )
+        sessionLock.unlock()
+
+        if let sender {
+            sender(packet)
+            return
+        }
+
+        queue.async { [weak self] in
+            guard let self, let currentSession, let connection = self.connection else { return }
+            guard let (envelope, _) = currentSession.sealUDPWithSeq(packet) else { return }
+            connection.send(content: envelope, completion: .idempotent)
+        }
     }
 
     private func sendHeartbeat() {

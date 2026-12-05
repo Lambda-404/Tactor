@@ -205,6 +205,12 @@ struct PencilStrokeFilter: Sendable {
 final class PencilSettingsStore: ObservableObject {
     static let shared = PencilSettingsStore()
     @Published private(set) var settings: PencilInputSettings
+    /// Non-destructive per-app pressure curve override (in-memory only).
+    @Published var profilePressureCurveOverride: PressureCurveConfiguration?
+
+    var effectivePressureCurveConfig: PressureCurveConfiguration {
+        profilePressureCurveOverride ?? settings.pressureCurveConfig
+    }
 
     private static let key = "vpad.pencilInputSettings"
 

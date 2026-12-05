@@ -16,8 +16,11 @@ final class EventInjector: @unchecked Sendable {
     private let eventSource: CGEventSource?
     private let poster: any EventPosting
     private let screenBoundsProvider: @Sendable () -> CGRect
+    private let allDisplaysBoundsProvider: @Sendable () -> CGRect
     private let pointerLocationProvider: @Sendable () -> CGPoint
     private let warpCursorHandler: @Sendable (CGPoint) -> Void
+    private let clockProvider: @Sendable () -> TimeInterval
+    private let wakeDisplayHandler: (@Sendable () -> Void)?
     private let macroQueue = DispatchQueue(label: "com.vpad.macro", qos: .utility)
     private let stateLock = NSRecursiveLock()
     private let isDryRun: Bool
@@ -29,7 +32,7 @@ final class EventInjector: @unchecked Sendable {
     private var isStylusInProximity = false
     private var currentModifiers: UInt16 = 0
     private var keyboardDown: [CGKeyCode: CGEventFlags] = [:]
-    private var didWakeDisplay = false
+    private var lastInputTimestamp: TimeInterval = -.infinity
     var watchdog: HostWatchdog!
     private var _areaMapping: AreaMappingConfiguration = AreaMappingConfiguration()
     var areaMapping: AreaMappingConfiguration {
@@ -49,8 +52,10 @@ final class EventInjector: @unchecked Sendable {
         poster: any EventPosting = DefaultEventPoster(),
         eventSource: CGEventSource? = CGEventSource(stateID: .hidSystemState),
         screenBoundsProvider: (@Sendable () -> CGRect)? = nil,
+        allDisplaysBoundsProvider: (@Sendable () -> CGRect)? = nil,
         pointerLocationProvider: (@Sendable () -> CGPoint)? = nil,
         warpCursorHandler: (@Sendable (CGPoint) -> Void)? = nil,
+        wakeDisplayHandler: (@Sendable () -> Void)? = nil,
         watchdogTimeout: TimeInterval = HostWatchdog.defaultTimeout,
         clockProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDryRun: Bool = ProcessInfo.processInfo.environment["VPAD_DRY_RUN_INJECT"] == "1"
@@ -64,12 +69,17 @@ final class EventInjector: @unchecked Sendable {
             }
             return bounds
         }
+        self.allDisplaysBoundsProvider = allDisplaysBoundsProvider ?? {
+            EventInjector.defaultAllDisplaysBounds()
+        }
         self.pointerLocationProvider = pointerLocationProvider ?? {
             CGEvent(source: nil)?.location ?? .zero
         }
         self.warpCursorHandler = warpCursorHandler ?? { point in
             CGWarpMouseCursorPosition(point)
         }
+        self.clockProvider = clockProvider
+        self.wakeDisplayHandler = wakeDisplayHandler
         self.isDryRun = isDryRun
 
         let dog = HostWatchdog(
@@ -118,6 +128,14 @@ final class EventInjector: @unchecked Sendable {
             return
         default:
             break
+        }
+
+        if type != .heartbeat {
+            let now = clockProvider()
+            if now - lastInputTimestamp > 5.0 {
+                wakeDisplayIfNeeded()
+            }
+            lastInputTimestamp = now
         }
 
         // `0x40` reuses `modifiers` for the GestureID, not modifier bits.
@@ -349,8 +367,10 @@ final class EventInjector: @unchecked Sendable {
     // MARK: - Wake
 
     private func wakeDisplayIfNeeded() {
-        guard !didWakeDisplay else { return }
-        didWakeDisplay = true
+        if let wakeDisplayHandler {
+            wakeDisplayHandler()
+            return
+        }
         if isDryRun {
             logDryRun("WAKE_DISPLAY")
             return
@@ -498,7 +518,6 @@ final class EventInjector: @unchecked Sendable {
 
     private func injectTrackpadMove(_ packet: VPadPacket, flags: CGEventFlags) {
         guard packet.x.isFinite, packet.y.isFinite else { return }
-        wakeDisplayIfNeeded()
         let current = currentPointerLocation()
         let speed = hypot(Double(packet.x), Double(packet.y))
         let gain = min(max(speed * 0.15, 1.0), 2.8)
@@ -532,7 +551,6 @@ final class EventInjector: @unchecked Sendable {
     }
 
     private func injectTrackpadClick(_ packet: VPadPacket, flags: CGEventFlags) {
-        wakeDisplayIfNeeded()
         let isRight = packet.pressure >= 1.5
         let location = currentPointerLocation()
         let phase = packet.phase
@@ -772,18 +790,61 @@ final class EventInjector: @unchecked Sendable {
         return pointerLocationProvider()
     }
 
+    static func defaultAllDisplaysBounds() -> CGRect {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            let main = CGDisplayBounds(CGMainDisplayID())
+            return (main.width > 0 && main.height > 0) ? main : CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &displays, &displayCount) == .success else {
+            let main = CGDisplayBounds(CGMainDisplayID())
+            return (main.width > 0 && main.height > 0) ? main : CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        }
+        var unionRect = CGRect.null
+        for id in displays.prefix(Int(displayCount)) {
+            let rect = CGDisplayBounds(id)
+            if rect.width > 0, rect.height > 0 {
+                unionRect = unionRect.isNull ? rect : unionRect.union(rect)
+            }
+        }
+        if unionRect.isNull || unionRect.width <= 0 || unionRect.height <= 0 {
+            let main = CGDisplayBounds(CGMainDisplayID())
+            return (main.width > 0 && main.height > 0) ? main : CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        }
+        return unionRect
+    }
+
+    static func activeDisplayCount() -> Int {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return 1
+        }
+        return Int(displayCount)
+    }
+
+    func resolvedTargetDisplayBounds(for mapping: AreaMappingConfiguration? = nil) -> CGRect {
+        let active = mapping ?? areaMapping
+        switch active.screenScope {
+        case .allDisplays:
+            return allDisplaysBoundsProvider()
+        case .specificDisplay, .mainDisplay:
+            if let targetID = active.targetDisplayID, targetID != 0 {
+                let cb = CGDisplayBounds(targetID)
+                if cb.width > 0 && cb.height > 0 {
+                    return cb
+                }
+            }
+            return mainDisplayBounds()
+        }
+    }
+
     private func mainDisplayBounds() -> CGRect {
         return screenBoundsProvider()
     }
 
     private func clampToMainDisplay(_ point: CGPoint) -> CGPoint {
-        let bounds: CGRect
-        if let targetID = areaMapping.targetDisplayID, targetID != 0 {
-            let cb = CGDisplayBounds(targetID)
-            bounds = (cb.width > 0 && cb.height > 0) ? cb : mainDisplayBounds()
-        } else {
-            bounds = mainDisplayBounds()
-        }
+        let bounds = resolvedTargetDisplayBounds()
         return CGPoint(
             x: min(max(point.x, bounds.minX), bounds.maxX - 1),
             y: min(max(point.y, bounds.minY), bounds.maxY - 1)
@@ -792,14 +853,9 @@ final class EventInjector: @unchecked Sendable {
 
     private func displayPoint(normalizedX: Float32, normalizedY: Float32) -> CGPoint? {
         guard normalizedX.isFinite, normalizedY.isFinite else { return nil }
-        let bounds: CGRect
-        if let targetID = areaMapping.targetDisplayID, targetID != 0 {
-            let cb = CGDisplayBounds(targetID)
-            bounds = (cb.width > 0 && cb.height > 0) ? cb : mainDisplayBounds()
-        } else {
-            bounds = mainDisplayBounds()
-        }
-        return areaMapping.map(
+        let active = areaMapping
+        let bounds = resolvedTargetDisplayBounds(for: active)
+        return active.map(
             normalizedX: Double(normalizedX),
             normalizedY: Double(normalizedY),
             displayBounds: bounds

@@ -13,15 +13,23 @@ final class AccessibilityManager: ObservableObject {
     private static let promptOptionKey = "AXTrustedCheckOptionPrompt"
 
     @Published private(set) var isTrusted: Bool
+    private nonisolated static let snapshotLock = NSLock()
+    nonisolated(unsafe) private static var _isTrustedSnapshot: Bool = false
+    nonisolated static var isTrustedSnapshot: Bool {
+        snapshotLock.withLock { _isTrustedSnapshot }
+    }
     private var pollTask: Task<Void, Never>?
     private var hasPrompted = false
 
     private init() {
+        let initialTrusted: Bool
         if ProcessInfo.processInfo.environment["VPAD_SKIP_AX_PROMPT"] == "1" {
-            isTrusted = true
+            initialTrusted = true
         } else {
-            isTrusted = AXIsProcessTrusted()
+            initialTrusted = AXIsProcessTrusted()
         }
+        isTrusted = initialTrusted
+        Self.snapshotLock.withLock { Self._isTrustedSnapshot = initialTrusted }
     }
 
     func start() {
@@ -73,10 +81,15 @@ final class AccessibilityManager: ObservableObject {
     }
 
     private func apply(_ trusted: Bool) {
-        if isTrusted != trusted {
+        Self.snapshotLock.withLock { Self._isTrustedSnapshot = trusted }
+        let changed = (isTrusted != trusted)
+        if changed {
             isTrusted = trusted
             NSLog("VPAD_ACCESSIBILITY trusted=%d", trusted ? 1 : 0)
         }
         HostStatus.shared.accessibilityGranted = trusted
+        if changed {
+            TCPServer.shared.broadcastDisplayMetrics(isUserOverrideFromMac: false)
+        }
     }
 }

@@ -54,6 +54,33 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(decoded.expiresAt, expiry)
     }
 
+    func testUSBSentinelPayloadEncodingAndDecoding() {
+        let hostKey = Data(repeating: 0x55, count: 32)
+        let token = Data(repeating: 0x66, count: 16)
+        let expiry = 1799999999.0
+
+        let payload = PairingPayloadV2(
+            version: 2,
+            host: "usb",
+            name: "Mac Studio",
+            tcpPort: 8889,
+            udpPort: 8888,
+            hostIdentityPublicKey: hostKey,
+            pairingToken: token,
+            expiresAt: expiry
+        )
+
+        let urlString = payload.encodeToURLString()
+        guard let decoded = PairingPayloadV2.decode(from: urlString) else {
+            return XCTFail("Failed to decode USB sentinel payload from URL")
+        }
+
+        XCTAssertEqual(decoded.host, "usb")
+        XCTAssertEqual(decoded.name, "Mac Studio")
+        XCTAssertEqual(decoded.hostIdentityPublicKey, hostKey)
+        XCTAssertEqual(decoded.pairingToken, token)
+    }
+
     func testAllowlistOperations() {
         let store = InMemoryDeviceAllowlistStore()
         let keyA = Data(repeating: 0x01, count: 32)

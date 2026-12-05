@@ -107,4 +107,86 @@ final class VPadFramesTests: XCTestCase {
             count: VPadConstants.maxFileNameBytes + 1
         )))
     }
+
+    func testAreaMappingUpdateFrameRoundTrip() throws {
+        let config = AreaMappingConfiguration(
+            targetDisplayID: 42,
+            customRegion: MappingRegion(x: 10, y: 20, width: 800, height: 600),
+            lockAspectRatio: true,
+            tabletAspectRatio: 1.6,
+            rotation: .rotation90,
+            isLeftHanded: true
+        )
+        let encoded = try JSONEncoder().encode(config)
+        let frameData = VPadFrameCodec.encode(type: .areaMappingUpdate, body: encoded)
+        let resetData = VPadFrameCodec.encode(type: .areaMappingUpdate, body: Data())
+
+        var decoder = VPadFrameDecoder()
+        let payloads = try decoder.append(frameData + resetData)
+        XCTAssertEqual(payloads.count, 2)
+
+        let parsedUpdate = try VPadFrameCodec.parse(payload: payloads[0])
+        XCTAssertEqual(parsedUpdate.type, .areaMappingUpdate)
+        let decodedConfig = try JSONDecoder().decode(AreaMappingConfiguration.self, from: parsedUpdate.body)
+        XCTAssertEqual(decodedConfig, config)
+
+        let parsedReset = try VPadFrameCodec.parse(payload: payloads[1])
+        XCTAssertEqual(parsedReset.type, .areaMappingUpdate)
+        XCTAssertTrue(parsedReset.body.isEmpty)
+    }
+
+    func testDisplayMetricsPayloadRoundTripAndLegacyDecode() throws {
+        let displays = [
+            DisplayDescriptor(
+                displayID: 1,
+                name: "Built-in Retina Display",
+                frame: MappingRegion(x: 0, y: 0, width: 1728, height: 1117),
+                isMain: true
+            ),
+            DisplayDescriptor(
+                displayID: 2,
+                name: "Studio Display",
+                frame: MappingRegion(x: 1728, y: 0, width: 2560, height: 1440),
+                isMain: false
+            )
+        ]
+        let payload = DisplayMetricsPayload(
+            displayWidth: 2560,
+            displayHeight: 1440,
+            displayCount: 2,
+            effectiveMapping: AreaMappingConfiguration(targetDisplayID: 2, screenScope: .specificDisplay),
+            displays: displays,
+            isUserOverrideFromMac: true,
+            mappingRevision: 42,
+            isAccessibilityTrusted: false
+        )
+        let data = try JSONEncoder().encode(payload)
+        let decoded = try JSONDecoder().decode(DisplayMetricsPayload.self, from: data)
+        XCTAssertEqual(decoded, payload)
+
+        // Legacy payload missing newly added optional fields must decode safely.
+        let legacyJSON = """
+        {
+          "displayWidth": 1920,
+          "displayHeight": 1080,
+          "displayCount": 1,
+          "effectiveMapping": {
+            "mappingMode": "fullArea",
+            "lockAspectRatio": false,
+            "screenScope": "mainDisplay",
+            "tabletAspectRatio": 1.3333333,
+            "rotation": 0,
+            "isLeftHanded": false
+          }
+        }
+        """.data(using: .utf8)!
+        let legacyDecoded = try JSONDecoder().decode(DisplayMetricsPayload.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.displayWidth, 1920)
+        XCTAssertEqual(legacyDecoded.displayHeight, 1080)
+        XCTAssertEqual(legacyDecoded.displayCount, 1)
+        XCTAssertTrue(legacyDecoded.displays.isEmpty)
+        XCTAssertFalse(legacyDecoded.isUserOverrideFromMac)
+        XCTAssertEqual(legacyDecoded.mappingRevision, 0)
+        XCTAssertTrue(legacyDecoded.isAccessibilityTrusted)
+    }
 }

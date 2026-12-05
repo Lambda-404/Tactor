@@ -7,6 +7,7 @@ private final class TestDisplayState: @unchecked Sendable {
     var bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
     var pointer = CGPoint(x: 500, y: 500)
     var warped: CGPoint?
+    var wakeCount = 0
     var currentTime: TimeInterval = 1000.0
 }
 
@@ -25,6 +26,7 @@ final class EventInjectorTests: XCTestCase {
             screenBoundsProvider: { localState.bounds },
             pointerLocationProvider: { localState.pointer },
             warpCursorHandler: { localState.warped = $0 },
+            wakeDisplayHandler: { localState.wakeCount += 1 },
             clockProvider: { localState.currentTime },
             isDryRun: false
         )
@@ -452,5 +454,36 @@ final class EventInjectorTests: XCTestCase {
         XCTAssertEqual(injector.modifiersHeld, ModifierMask.command.rawValue)
         XCTAssertFalse(injector.spacebarHeld)
         XCTAssertEqual(poster.count, countBefore)
+    }
+
+    func testWakeDisplayFiresRepeatedlyAfterFiveSecondIdleAndIncludesStylusAndIgnoresHeartbeat() {
+        state.currentTime = 1000.0
+        injector.inject(VPadPacket.trackpadMove(dx: 1.0, dy: 0.0))
+        XCTAssertEqual(state.wakeCount, 1)
+
+        // Within 5 seconds of previous real input: should not re-wake.
+        state.currentTime = 1002.0
+        injector.inject(VPadPacket.stylusHover(x: 0.4, y: 0.4, tiltX: 0, tiltY: 0, rollAngle: 0))
+        XCTAssertEqual(state.wakeCount, 1)
+
+        // 100ms idle heartbeats over >5 seconds must neither trigger wake nor reset the idle timer.
+        for step in 1...80 {
+            state.currentTime = 1002.0 + Double(step) * 0.1
+            injector.inject(VPadPacket.heartbeat(penDown: false, inProximity: false))
+        }
+        XCTAssertEqual(state.wakeCount, 1)
+
+        // Next real stylus input after >5s idle fires wake again.
+        state.currentTime = 1010.1
+        injector.inject(VPadPacket.stylusStroke(
+            x: 0.5,
+            y: 0.5,
+            pressure: 0.5,
+            tiltX: 0,
+            tiltY: 0,
+            rollAngle: 0,
+            phase: .began
+        ))
+        XCTAssertEqual(state.wakeCount, 2)
     }
 }

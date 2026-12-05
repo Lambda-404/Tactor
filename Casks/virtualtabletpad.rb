@@ -12,7 +12,7 @@ cask "virtualtabletpad" do
     strategy :github_latest
   end
 
-  auto_updates true
+  # Sparkle auto-updates are not bundled yet; update manually via brew upgrade --cask
   depends_on macos: ">= :sonoma"
 
   app "VirtualTabletPad.app"

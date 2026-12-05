@@ -227,6 +227,77 @@ public struct FileStatusPayload: Equatable, Sendable {
     }
 }
 
+// MARK: - Display metrics payload (§4.1)
+
+public struct DisplayDescriptor: Sendable, Codable, Equatable, Identifiable, Hashable {
+    public var id: UInt32 { displayID }
+    public var displayID: UInt32
+    public var name: String
+    public var frame: MappingRegion
+    public var isMain: Bool
+
+    public init(displayID: UInt32, name: String, frame: MappingRegion, isMain: Bool) {
+        self.displayID = displayID
+        self.name = name
+        self.frame = frame
+        self.isMain = isMain
+    }
+}
+
+public struct DisplayMetricsPayload: Sendable, Codable, Equatable {
+    public var displayWidth: Double
+    public var displayHeight: Double
+    public var displayCount: Int
+    public var effectiveMapping: AreaMappingConfiguration
+    public var displays: [DisplayDescriptor]
+    public var isUserOverrideFromMac: Bool
+    public var mappingRevision: UInt64
+    public var isAccessibilityTrusted: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case displayWidth
+        case displayHeight
+        case displayCount
+        case effectiveMapping
+        case displays
+        case isUserOverrideFromMac
+        case mappingRevision
+        case isAccessibilityTrusted
+    }
+
+    public init(
+        displayWidth: Double,
+        displayHeight: Double,
+        displayCount: Int,
+        effectiveMapping: AreaMappingConfiguration,
+        displays: [DisplayDescriptor] = [],
+        isUserOverrideFromMac: Bool = false,
+        mappingRevision: UInt64 = 0,
+        isAccessibilityTrusted: Bool = true
+    ) {
+        self.displayWidth = displayWidth
+        self.displayHeight = displayHeight
+        self.displayCount = displayCount
+        self.effectiveMapping = effectiveMapping
+        self.displays = displays
+        self.isUserOverrideFromMac = isUserOverrideFromMac
+        self.mappingRevision = mappingRevision
+        self.isAccessibilityTrusted = isAccessibilityTrusted
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayWidth = try container.decode(Double.self, forKey: .displayWidth)
+        self.displayHeight = try container.decode(Double.self, forKey: .displayHeight)
+        self.displayCount = try container.decode(Int.self, forKey: .displayCount)
+        self.effectiveMapping = try container.decode(AreaMappingConfiguration.self, forKey: .effectiveMapping)
+        self.displays = try container.decodeIfPresent([DisplayDescriptor].self, forKey: .displays) ?? []
+        self.isUserOverrideFromMac = try container.decodeIfPresent(Bool.self, forKey: .isUserOverrideFromMac) ?? false
+        self.mappingRevision = try container.decodeIfPresent(UInt64.self, forKey: .mappingRevision) ?? 0
+        self.isAccessibilityTrusted = try container.decodeIfPresent(Bool.self, forKey: .isAccessibilityTrusted) ?? true
+    }
+}
+
 // MARK: - File name sanitization
 
 public enum VPadFileNameSanitizer {

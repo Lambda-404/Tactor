@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square&logo=swift" alt="Swift" />
   <img src="https://img.shields.io/badge/RTT-~1.4ms%20(USB)-brightgreen?style=flat-square" alt="RTT" />
   <img src="https://img.shields.io/badge/Security-E2EE%20(AES--GCM--256)-blueviolet?style=flat-square" alt="Security" />
-  <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/License-MPL--2.0-blue?style=flat-square" alt="License" />
 </p>
 
 ---
@@ -100,7 +100,7 @@ VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传�
 | **往返传输 RTT（USB 直连）** | **~1.4 ms**（详见 [docs/latency.md](docs/latency.md)） | ~15–30 ms 画面往返 | ~5–12 ms | 待实测 | ~20–40 ms |
 | **自定义压感曲线与屏幕映射** | **支持**（三次贝塞尔 LUT + 双向屏/板区域映射） | 不支持 | 不支持 | 支持 | 仅有限映射 |
 | **多点触控板模式** | **支持**（1–5 指完整手势） | 不支持 | 不支持 | 不支持 | 仅有限模拟 |
-| **开源协议与商业模式** | **完全开源 (GPL-3.0)** | 苹果闭源独占 | 苹果闭源独占 | 商业订阅制 | 商业订阅制 |
+| **开源协议与商业模式** | **完全开源 (MPL-2.0)** | 苹果闭源独占 | 苹果闭源独占 | 商业订阅制 | 商业订阅制 |
 
 ---
 
@@ -323,6 +323,6 @@ VirtualTabletPad/
 
 ## 📄 开源许可证
 
-本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。
+本项目基于 [Mozilla Public License 2.0 (MPL-2.0)](LICENSE) 开源。
 
-你可以自由使用、修改及学习本项目源码，任何基于本项目的衍生作品或包含本项目代码的再分发版本均须以 GPL-3.0 协议开源。欢迎提交 Issue 与 Pull Request 共同完善！
+你可以自由使用、修改及分发本项目源码；对现有 MPL 源码文件的任何修改须继续以 MPL-2.0 协议公开，同时完全兼容 App Store 分发与跨平台独立 Host 实现。欢迎提交 Issue 与 Pull Request 共同完善！

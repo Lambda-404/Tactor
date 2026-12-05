@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square&logo=swift" alt="Swift" />
   <img src="https://img.shields.io/badge/RTT-~1.4ms%20(USB)-brightgreen?style=flat-square" alt="RTT" />
   <img src="https://img.shields.io/badge/Security-E2EE%20(AES--GCM--256)-blueviolet?style=flat-square" alt="Security" />
-  <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/License-MPL--2.0-blue?style=flat-square" alt="License" />
 </p>
 
 ---
@@ -100,7 +100,7 @@ VirtualTabletPad focuses exclusively on **input digitization and gesture control
 | **Round-Trip Latency (USB)** | **~1.4 ms** (see [docs/latency.md](docs/latency.md)) | ~15–30 ms (video RTT) | ~5–12 ms | Unverified | ~20–40 ms |
 | **Custom Curves & Area Mapping** | **Yes** (Bézier LUT + Bidirectional Screen/Tablet Mapper) | No | No | Yes | Limited |
 | **Multi-Touch Trackpad Mode** | **Yes** (1–5 finger gestures) | No | No | No | Limited |
-| **License & Privacy** | **Open Source (GPL-3.0)** | Closed source | Closed source | Proprietary Subscription | Proprietary Subscription |
+| **License & Privacy** | **Open Source (MPL-2.0)** | Closed source | Closed source | Proprietary Subscription | Proprietary Subscription |
 
 ---
 
@@ -322,6 +322,6 @@ VirtualTabletPad/
 
 ## 📄 License
 
-VirtualTabletPad is released under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
+VirtualTabletPad is released under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
 
-You are free to use, modify, and study this project. Any derivative works or distributions containing code from this project must also be open-sourced under the GPL-3.0 license. Issues and Pull Requests are warmly welcome!
+You are free to use, modify, and distribute this project. Any modifications to existing MPL-licensed source files must remain available under MPL-2.0, while remaining compatible with App Store distribution and independent cross-platform host implementations. Issues and Pull Requests are warmly welcome!

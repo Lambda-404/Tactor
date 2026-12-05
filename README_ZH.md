@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/app-icon.png" width="120" height="120" alt="VirtualTabletPad Logo" />
+  <img src="docs/app-icon.png" width="120" height="120" alt="Tactor Logo" />
 </p>
 
-<h1 align="center">VirtualTabletPad</h1>
+<h1 align="center">Tactor</h1>
 
 <p align="center">
   <strong>将 iPad 化身为 Mac 的高精度专业数位板与多点触控板</strong>
@@ -28,7 +28,7 @@
 
 ---
 
-**VirtualTabletPad** 是一款专为创作者与生产力用户设计的开源工具。通过自研的高效低延迟协议，它能将你的 iPad 瞬间变为 Mac 的**高刷新率数位板**（支持 Apple Pencil Pro 全套硬件特性）以及**大面积多点触控板**。
+**Tactor** 是一款专为创作者与生产力用户设计的开源工具。通过自研的高效低延迟协议，它能将你的 iPad 瞬间变为 Mac 的**高刷新率数位板**（支持 Apple Pencil Pro 全套硬件特性）以及**大面积多点触控板**。
 
 支持 **USB-C 直连**（仅需 1.4~1.8 ms 传输往返 RTT，无需局域网或 Wi-Fi）与 **Wi-Fi Bonjour 自动组网**，同时内置端到端加密（E2EE），确保输入与文件传输安全私密。详见 [docs/latency.md](docs/latency.md)。
 
@@ -89,9 +89,9 @@
 
 ## ⚖️ 方案横向对比
 
-VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传输压缩视频流，因此免去了视频编解码带来的画质损失、高发热与屏幕延迟。
+Tactor 专注于**纯数字化手写与触控输入协议**，不传输压缩视频流，因此免去了视频编解码带来的画质损失、高发热与屏幕延迟。
 
-| 特性 / 解决方案 | VirtualTabletPad | Apple Sidecar | 通用控制 (Universal Control) | Astropad Studio | Duet Display |
+| 特性 / 解决方案 | Tactor | Apple Sidecar | 通用控制 (Universal Control) | Astropad Studio | Duet Display |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **核心定位** | 专业数位板与触控板 | 屏幕镜像与扩展 | 跨设备光标共享 | 专业数位板 | 第二便携显示屏 |
 | **视频流开销** | **无**（直接看 Mac 屏幕绘图） | 较高（H.264/HEVC 串流） | 无 | 较高（专有视频流） | 较高（虚拟屏幕驱动） |
@@ -106,7 +106,7 @@ VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传�
 
 ## 📚 技术架构与深度文档
 
-深入了解 VirtualTabletPad 的底层协议设计、延迟测试基准与驱动架构：
+深入了解 Tactor 的底层协议设计、延迟测试基准与驱动架构：
 
 - [通信协议规范 (v2)](docs/protocol.md)：包含完整握手流程、56 字节 UDP 报文外壳、28 字节 `VPadPacket` 布局、Windows `InjectSyntheticPointerInput` 与 Linux `uinput` 适配指南及测试向量。
 - [延迟测量基准与流水线解析](docs/latency.md)：往返 RTT 与“笔尖到光标”玻璃到玻璃延迟流水线剖析，附带 `Tools/latency-bench` 自测工具。
@@ -120,10 +120,10 @@ VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传�
 
 #### 1. Mac 端对 Pencil 笔触或触控无响应
 - 若未开启辅助功能权限，已连接的 iPad 顶部会实时弹出琥珀色警示横幅提示（在 Mac 端勾选授权后自动消除）。
-- 请确认已在 **系统设置 → 隐私与安全性 → 辅助功能** 中授予 `VirtualTabletPad` 权限。
+- 请确认已在 **系统设置 → 隐私与安全性 → 辅助功能** 中授予 `Tactor` 权限。
 - 若需彻底重置辅助功能权限缓存，请在终端执行：
   ```bash
-  tccutil reset Accessibility com.vpad.MacHost
+  tccutil reset Accessibility com.tactor.MacHost
   ```
 - 重新勾选授权后重启 MacHost。
 
@@ -131,7 +131,7 @@ VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传�
 - 请确保使用的是支持数据传输的高速线缆（非仅能充电的普通充电线），并在 iPad 弹出“信任此电脑”时点击“信任”。
 - 若提示“该 Mac 正在被另一台 iPad 使用”（`Host Busy`），请先断开另一台已占用的客户端。
 - 若提示需要配对（`Pairing Required`），请点击 Mac 状态栏 **Pair iPad…** 扫码完成 Ed25519 信任绑定（支持纯 USB-C 无网络配对）。
-- VirtualTabletPad 会自动识别 `169.254.x.x` 本地链路地址或建立 `usbmuxd` 隧道。
+- Tactor 会自动识别 `169.254.x.x` 本地链路地址或建立 `usbmuxd` 隧道。
 
 #### 3. Wi-Fi 模式下无法扫描到 Mac 主机
 - 确保 Mac 与 iPad 处于同一 Wi-Fi 子网或局域网。
@@ -208,8 +208,8 @@ VirtualTabletPad 专注于**纯数字化手写与触控输入协议**，不传�
 
 ```bash
 # 1. 克隆代码仓库
-git clone https://github.com/Lambda-404/VirtualTabletPad.git
-cd VirtualTabletPad
+git clone https://github.com/Lambda-404/Tactor.git
+cd Tactor
 
 # 2. 运行协议包与 MacHost 单元测试
 make test
@@ -228,8 +228,8 @@ make run-dev
 ### 2. 部署到 iPad
 
 #### 方式 A：通过 Xcode 安装（推荐）
-1. 运行 `make generate` 通过 XcodeGen 生成 `VirtualTabletPad.xcodeproj` 工程文件（若尚未生成）。
-2. 双击打开 `VirtualTabletPad.xcodeproj`。
+1. 运行 `make generate` 通过 XcodeGen 生成 `Tactor.xcodeproj` 工程文件（若尚未生成）。
+2. 双击打开 `Tactor.xcodeproj`。
 3. 在 Target 中选择 `iPadClient`。
 4. 在 `Signing & Capabilities` 中选定你的 Apple 开发者账号（个人免费签名亦可）。
 5. 连接 iPad，在顶部设备栏选择该 iPad，点击 **Run** 即可部署。
@@ -244,13 +244,13 @@ UDID=<你的-iPad-UDID>
 TEAM=<你的-Apple-Team-ID>
 
 # 编译并签名
-xcodebuild -project VirtualTabletPad.xcodeproj -scheme iPadClient -configuration Debug \
+xcodebuild -project Tactor.xcodeproj -scheme iPadClient -configuration Debug \
   -destination "platform=iOS,id=$UDID" -derivedDataPath /tmp/VPadBuild \
   -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic build
 
 # 安装并启动
-xcrun devicectl device install app --device "$UDID" /tmp/VPadBuild/Build/Products/Debug-iphoneos/VirtualTabletPad.app
-xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
+xcrun devicectl device install app --device "$UDID" /tmp/VPadBuild/Build/Products/Debug-iphoneos/Tactor.app
+xcrun devicectl device process launch --device "$UDID" com.tactor.iPadClient
 ```
 
 > **提示**：首次在真机运行自行签名的应用，需在 iPad 打开 **设置 → 通用 → VPN 与设备管理 → 开发者 App → 点击信任**，并在 **设置 → 隐私与安全性** 中启用“开发者模式”。
@@ -261,7 +261,7 @@ xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
 
 ### 1. USB-C 极速有线模式（首选，低至 1.4ms）
 1. 用 USB-C 数据线连接 Mac 与 iPad。
-2. 打开 iPad 上的 VirtualTabletPad，展开 **Inspector 抽屉 → Link**，选择 **USB Cable** 模式。
+2. 打开 iPad 上的 Tactor，展开 **Inspector 抽屉 → Link**，选择 **USB Cable** 模式。
 3. 系统将通过 usbmuxd / 链路本地地址（Link-Local 169.254.x.x）建立点对点直连，顶部连接胶囊会显示 `Cable`，延迟通常稳定在 **1.4 ~ 1.8 ms**。
 
 ### 2. Wi-Fi / AWDL 无线模式
@@ -277,7 +277,7 @@ xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
 
 **推荐开启“引导式访问”（Guided Access）**：
 1. 打开 iPad **设置 → 辅助功能 → 引导式访问**，将其开启，并打开快捷键（连按三次侧边键/主屏幕键）。
-2. 打开 VirtualTabletPad 后，**连按三次电源键启动引导式访问**。
+2. 打开 Tactor 后，**连按三次电源键启动引导式访问**。
 3. 应用将自动感知并切换到 **Full Native 全手势模式**：
    - 界面所有安全边框和热区提示自动隐藏，呈现纯净触控板表面。
    - 1~5 指全部原生手势均可毫无顾忌地肆意挥洒，完全不会误退应用！
@@ -287,7 +287,7 @@ xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
 ## 🏗️ 架构与技术栈
 
 ```text
-VirtualTabletPad/
+Tactor/
 ├── Packages/VPadProtocol/              # 核心通信协议库 (SPM)
 │   ├── VPadPacket.swift                # 28 字节紧凑报文定义 (Zero-Heap-Allocation)
 │   ├── VPadFrames.swift                # 加密 TCP 控制载荷与 DisplayMetricsPayload

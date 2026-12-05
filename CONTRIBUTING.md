@@ -1,6 +1,6 @@
-# Contributing to VirtualTabletPad
+# Contributing to Tactor
 
-Thank you for contributing to VirtualTabletPad! This document outlines development guidelines, conventions, and requirements.
+Thank you for contributing to Tactor! This document outlines development guidelines, conventions, and requirements.
 
 ---
 
@@ -22,7 +22,7 @@ The root `Makefile` provides standard targets:
 ```bash
 make test             # Run VPadProtocol unit test suite
 make build            # Regenerate project and build MacHost Release bundle into build/
-make run-dev          # Run MacHost in dev mode (uploads staged in build/vpad_uploads)
+make run-dev          # Run MacHost in dev mode (uploads staged in build/tactor_uploads)
 make ipad-build       # Build iPadClient for iOS Simulator
 make ipad-device-build# Compile-check iPadClient for generic iOS device
 make clean            # Clean build artifacts and /tmp caches

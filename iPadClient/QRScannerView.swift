@@ -148,7 +148,7 @@ private final class CameraScannerController: UIViewController, @preconcurrency A
                 }
             }
         default:
-            onError?("Camera access is disabled. Enable it in Settings → VirtualTabletPad → Camera.")
+            onError?("Camera access is disabled. Enable it in Settings → Tactor → Camera.")
         }
     }
 

@@ -425,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "VirtualTabletPad - Tablet Event Inspector"
+        win.title = "Tactor - Tablet Event Inspector"
         win.contentView = NSHostingView(rootView: contentView)
         win.makeKeyAndOrderFront(nil)
         self.window = win

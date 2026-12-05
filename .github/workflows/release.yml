@@ -46,7 +46,7 @@ jobs:
         run: |
           make build
           mkdir -p build/export
-          cp -R /tmp/VirtualTabletPadBuild/Build/Products/Release/VirtualTabletPad.app build/export/VirtualTabletPad.app
+          cp -R /tmp/TactorBuild/Build/Products/Release/Tactor.app build/export/Tactor.app
 
       - name: Code Signing & Notarization (Optional)
         id: codesign
@@ -73,7 +73,7 @@ jobs:
 
             IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | awk -F '"' '{print $2}')
             echo "Signing with identity: $IDENTITY"
-            codesign --force --options runtime --deep --sign "$IDENTITY" --keychain "$KEYCHAIN_PATH" build/export/VirtualTabletPad.app
+            codesign --force --options runtime --deep --sign "$IDENTITY" --keychain "$KEYCHAIN_PATH" build/export/Tactor.app
             echo "SIGNED=true" >> $GITHUB_OUTPUT
           else
             echo "::notice ::No MACOS_CERTIFICATE secrets found. Skipping Developer ID codesigning. Producing unsigned build."
@@ -83,16 +83,16 @@ jobs:
       - name: Package DMG
         run: |
           TAG_NAME="${GITHUB_REF#refs/tags/}"
-          DMG_NAME="VirtualTabletPad-${TAG_NAME}.dmg"
+          DMG_NAME="Tactor-${TAG_NAME}.dmg"
           STAGING_DIR="build/dmg-staging"
           rm -rf "$STAGING_DIR" build/*.dmg
           mkdir -p "$STAGING_DIR"
 
-          cp -R build/export/VirtualTabletPad.app "$STAGING_DIR/"
+          cp -R build/export/Tactor.app "$STAGING_DIR/"
           ln -s /Applications "$STAGING_DIR/Applications"
 
           echo "Creating disk image: $DMG_NAME"
-          hdiutil create -volname "VirtualTabletPad" \
+          hdiutil create -volname "Tactor" \
             -srcfolder "$STAGING_DIR" \
             -ov -format UDZO \
             "build/$DMG_NAME"
@@ -109,7 +109,7 @@ jobs:
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
         run: |
           TAG_NAME="${GITHUB_REF#refs/tags/}"
-          DMG_PATH="build/VirtualTabletPad-${TAG_NAME}.dmg"
+          DMG_PATH="build/Tactor-${TAG_NAME}.dmg"
           KEY_PATH=$RUNNER_TEMP/notary_key.p8
           echo "$NOTARY_KEY" | base64 --decode > "$KEY_PATH"
 
@@ -127,10 +127,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "VirtualTabletPad ${{ github.ref_name }}"
+          name: "Tactor ${{ github.ref_name }}"
           draft: false
           prerelease: false
           generate_release_notes: true
           files: |
-            build/VirtualTabletPad-*.dmg
-            build/VirtualTabletPad-*.dmg.sha256
+            build/Tactor-*.dmg
+            build/Tactor-*.dmg.sha256

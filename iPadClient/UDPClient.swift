@@ -8,8 +8,8 @@ import VPadProtocol
 final class UDPClient: @unchecked Sendable {
     static let shared = UDPClient()
 
-    private let queue = DispatchQueue(label: "com.vpad.client.udp", qos: .userInteractive)
-    private let log = Logger(subsystem: "com.vpad.iPadClient", category: "udp")
+    private let queue = DispatchQueue(label: "com.tactor.client.udp", qos: .userInteractive)
+    private let log = Logger(subsystem: "com.tactor.iPadClient", category: "udp")
     private let sessionLock = NSLock()
 
     private var browser: NWBrowser?

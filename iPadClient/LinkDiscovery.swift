@@ -8,8 +8,8 @@ import os
 final class LinkDiscovery: @unchecked Sendable {
     static let shared = LinkDiscovery()
 
-    private let queue = DispatchQueue(label: "com.vpad.client.discovery", qos: .utility)
-    private let log = Logger(subsystem: "com.vpad.iPadClient", category: "discovery")
+    private let queue = DispatchQueue(label: "com.tactor.client.discovery", qos: .utility)
+    private let log = Logger(subsystem: "com.tactor.iPadClient", category: "discovery")
     private var socketFD: Int32 = -1
     private var source: DispatchSourceRead?
     private var onHost: (@Sendable (String) -> Void)?

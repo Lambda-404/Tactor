@@ -110,7 +110,7 @@ public final class KeychainIdentityKeyStore: IdentityKeyStore, @unchecked Sendab
     private let account: String
     private let lock = NSLock()
 
-    public init(service: String = "com.vpad.identity", account: String = "identityKey") {
+    public init(service: String = "com.tactor.identity", account: String = "identityKey") {
         self.service = service
         self.account = account
     }

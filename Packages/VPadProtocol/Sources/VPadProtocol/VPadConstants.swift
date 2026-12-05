@@ -144,8 +144,7 @@ public enum VPadConstants {
     public static let udpService = "_vpad._udp"
     public static let tcpService = "_vpad-tcp._tcp"
     public static let tcpPort: UInt16 = 8889
-    /// AGENT_PLAN leaves the UDP port to Bonjour. A fixed port is used for
-    /// deterministic firewalling and local end-to-end verification.
+    /// Fixed port for deterministic firewalling and local end-to-end verification.
     public static let udpPort: UInt16 = 8888
 
     public static let hkdfSalt = Data("VPadSalt".utf8)
@@ -164,7 +163,7 @@ public enum VPadConstants {
     public static let maxFramePayload = 1 << 20
     public static let maxFileNameBytes = 255
     public static let maxFileSize: UInt64 = 8 * 1024 * 1024 * 1024
-    public static let uploadsFolderName = "VirtualTabletUploads"
+    public static let uploadsFolderName = "TactorUploads"
 
     public static let defaultGestureCommandTab: UInt16 = 1
     public static let defaultGestureDarkMode: UInt16 = 2

@@ -4,8 +4,8 @@
      width="1024"
      height="1024"
      fill="none">
-  <title>VirtualTabletPad App Icon (1024x1024 Apple HIG)</title>
-  <desc>Full-bleed 1024x1024 app icon for VirtualTabletPad (macOS Host + iPad Client) featuring the 16:10 #121214 active canvas, 240 Hz fading cyan transient ink trail, radial hover HUD, Apple Pencil Pro stylus with 3D barrel-roll ring, E2EE status badge, and synthesized macOS cursor.</desc>
+  <title>Tactor App Icon (1024x1024 Apple HIG)</title>
+  <desc>Full-bleed 1024x1024 app icon for Tactor (macOS Host + iPad Client) featuring the 16:10 #121214 active canvas, 240 Hz fading cyan transient ink trail, radial hover HUD, Apple Pencil Pro stylus with 3D barrel-roll ring, E2EE status badge, and synthesized macOS cursor.</desc>
 
   <defs>
     <!-- 1. Full-Bleed Opaque Master Background (Apple HIG compliant: 1024x1024, zero alpha transparency) -->

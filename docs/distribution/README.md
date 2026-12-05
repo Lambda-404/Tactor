@@ -2,7 +2,7 @@
 
 > **STATUS: DRAFT / REFERENCE TEMPLATES**
 >
-> The assets in this directory and `Casks/virtualtabletpad.rb` are draft distribution templates retained for reference and future release automation.
+> The assets in this directory and `Casks/tactor.rb` are draft distribution templates retained for reference and future release automation.
 
 ---
 
@@ -14,11 +14,11 @@
 
 ---
 
-## 2. Homebrew Cask (`Casks/virtualtabletpad.rb`)
+## 2. Homebrew Cask (`Casks/tactor.rb`)
 
-- **Current Repository Location**: `Casks/virtualtabletpad.rb` is retained in this repository as an authored cask formula draft.
+- **Current Repository Location**: `Casks/tactor.rb` is retained in this repository as an authored cask formula draft.
 - **Homebrew Tap Convention**: Per Homebrew third-party repository conventions, formulas and casks intended for user installation via `brew install --cask` must reside in a dedicated tap repository named `homebrew-<tapname>`.
-- **Recommendation**: To enable standard installation (`brew tap Lambda-404/tap && brew install --cask virtualtabletpad`), publish `virtualtabletpad.rb` into a standalone GitHub repository at `Lambda-404/homebrew-tap` under its own `Casks/` directory. Note also that `auto_updates true` in the cask formula should be revised if the application does not bundle an in-app updater like Sparkle.
+- **Recommendation**: To enable standard installation (`brew tap Lambda-404/tap && brew install --cask tactor`), publish `tactor.rb` into a standalone GitHub repository at `Lambda-404/homebrew-tap` under its own `Casks/` directory. Note also that `auto_updates true` in the cask formula should be revised if the application does not bundle an in-app updater like Sparkle.
 
 ---
 

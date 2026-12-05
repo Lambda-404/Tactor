@@ -18,7 +18,7 @@ private final class TCPControlConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue: DispatchQueue
     private let token = UUID()
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "tcp")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "tcp")
 
     private let privateKey = CryptoManager.shared.generateKeyPair()
     private var session: SessionCrypto?
@@ -487,9 +487,9 @@ private final class TCPControlConnection: @unchecked Sendable {
 final class TCPServer: @unchecked Sendable {
     static let shared = TCPServer()
 
-    private let queue = DispatchQueue(label: "com.vpad.tcp", qos: .utility)
+    private let queue = DispatchQueue(label: "com.tactor.tcp", qos: .utility)
     private let queueKey = DispatchSpecificKey<Void>()
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "tcp")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "tcp")
     private var listener: NWListener?
     private var isStarted = false
     private let stopLock = NSLock()

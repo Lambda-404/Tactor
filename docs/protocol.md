@@ -1,4 +1,4 @@
-# VirtualTabletPad Protocol Specification (v2)
+# Tactor Protocol Specification (v2)
 
 This specification defines the complete wire format, cryptographic handshake, directional key schedule, inner packet representation, anti-replay sliding window, and synthetic pointer injection guidelines for third-party host implementations (Windows `InjectSyntheticPointerInput` and Linux `/dev/uinput`).
 
@@ -351,7 +351,7 @@ int SetupVirtualTablet(void) {
     usetup.id.bustype = BUS_VIRTUAL;
     usetup.id.vendor  = 0x056a; /* Wacom vendor ID */
     usetup.id.product = 0x0357; /* Wacom device ID */
-    strcpy(usetup.name, "VirtualTabletPad Pen Digitizer");
+    strcpy(usetup.name, "Tactor Pen Digitizer");
 
     ioctl(fd, UI_DEV_SETUP, &usetup);
     ioctl(fd, UI_DEV_CREATE);

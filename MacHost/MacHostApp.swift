@@ -45,7 +45,7 @@ private func appVersionText() -> String {
     let info = Bundle.main.infoDictionary
     let version = info?["CFBundleShortVersionString"] as? String ?? "?"
     let build = info?["CFBundleVersion"] as? String ?? "?"
-    return "VirtualTabletPad \(version) · Build \(build)"
+    return "Tactor \(version) · Build \(build)"
 }
 
 // MARK: - UI state
@@ -362,7 +362,7 @@ private struct HostMenuView: View {
             NSApp.activate(ignoringOtherApps: true)
         }
 
-        Button("Quit VirtualTabletPad") {
+        Button("Quit Tactor") {
             NSApp.terminate(nil)
         }
     }

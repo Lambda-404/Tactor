@@ -8,9 +8,9 @@ import VPadProtocol
 final class UDPServer: @unchecked Sendable {
     static let shared = UDPServer()
 
-    private let queue = DispatchQueue(label: "com.vpad.network", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "com.tactor.network", qos: .userInteractive)
     private let queueKey = DispatchSpecificKey<Void>()
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "udp")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "udp")
     private let sessionLock = NSLock()
 
     private var listener: NWListener?

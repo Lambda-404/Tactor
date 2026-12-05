@@ -1,4 +1,4 @@
-# TestFlight & App Store Release Notes (VirtualTabletPad iPadClient)
+# TestFlight & App Store Release Notes (Tactor iPadClient)
 
 This document contains testing instructions, "What to Test" bullet points for external TestFlight testers, and App Store Review notes for the iPadOS client.
 
@@ -6,7 +6,7 @@ This document contains testing instructions, "What to Test" bullet points for ex
 
 ## 1. TestFlight "What to Test" Notes (Version 2.0.0)
 
-Welcome to the VirtualTabletPad 2.0.0 beta! This update brings our completely rewritten low-latency input engine, end-to-end encryption, and full Apple Pencil Pro gesture support.
+Welcome to the Tactor 2.0.0 beta! This update brings our completely rewritten low-latency input engine, end-to-end encryption, and full Apple Pencil Pro gesture support.
 
 ### What to Test:
 1. **Apple Pencil Pro Gestures**:
@@ -28,7 +28,7 @@ Please report any input dropped frames, disconnection issues, or latency regress
 
 ## 2. App Store Review Notes
 
-- **Companion macOS App**: VirtualTabletPad for iPad requires the open-source companion host app running on macOS Sonoma (14.0) or later. The host binary can be downloaded or compiled from our GitHub repository: `https://github.com/Lambda-404/VirtualTabletPad`.
+- **Companion macOS App**: Tactor for iPad requires the open-source companion host app running on macOS Sonoma (14.0) or later. The host binary can be downloaded or compiled from our GitHub repository: `https://github.com/Lambda-404/Tactor`.
 - **Local Network Usage**: The app requests Local Network access (`NSLocalNetworkUsageDescription`) solely to discover the companion Mac host via mDNS / Bonjour and establish the encrypted TCP/UDP session.
 - **Camera Usage**: The app requests Camera access (`NSCameraUsageDescription`) strictly to scan the one-time pairing QR code displayed on the Mac menu bar. No photos, videos, or facial data are recorded or stored.
 - **No Third-Party Tracking**: No telemetry, tracking frameworks, or analytics SDKs are embedded in the app.

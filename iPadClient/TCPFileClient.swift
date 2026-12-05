@@ -36,9 +36,9 @@ final class TCPFileClient: @unchecked Sendable {
         case closed
     }
 
-    private let queue = DispatchQueue(label: "com.vpad.client.tcp", qos: .utility)
-    private let fileQueue = DispatchQueue(label: "com.vpad.client.file", qos: .utility)
-    private let log = Logger(subsystem: "com.vpad.iPadClient", category: "tcp")
+    private let queue = DispatchQueue(label: "com.tactor.client.tcp", qos: .utility)
+    private let fileQueue = DispatchQueue(label: "com.tactor.client.file", qos: .utility)
+    private let log = Logger(subsystem: "com.tactor.iPadClient", category: "tcp")
     private let eventLock = NSLock()
     private let uploadLock = NSLock()
 

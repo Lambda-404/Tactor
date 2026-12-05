@@ -1,12 +1,12 @@
-# VirtualTabletPad Threat Model & Security Specification
+# Tactor Threat Model & Security Specification
 
-This document defines the security architecture, threat model, trust boundaries, attack vectors, and mitigation strategy for VirtualTabletPad (Phase 1, Task 1.1).
+This document defines the security architecture, threat model, trust boundaries, attack vectors, and mitigation strategy for Tactor (Phase 1, Task 1.1).
 
 ---
 
 ## 1. Protected Assets
 
-VirtualTabletPad controls macOS input devices and facilitates local file transfers from an iPad. Compromising these channels gives an attacker substantial access to the host machine:
+Tactor controls macOS input devices and facilitates local file transfers from an iPad. Compromising these channels gives an attacker substantial access to the host machine:
 
 1. **System Pointer & Keystroke Injection**:
    - `EventInjector` synthesizes low-level macOS `CGEvent`s (mouse movements, clicks, trackpad scrolls, stylus strokes with pressure/tilt, keyboard presses, system hotkeys).
@@ -48,7 +48,7 @@ VirtualTabletPad controls macOS input devices and facilitates local file transfe
 
 ### 2.5 Denial of Service (DoS) / Flooding Attacker
 - **Capabilities**: Floods UDP port 8888 with forged 56-byte datagrams.
-- **Goal**: Exhaust CPU cycles on MacHost by forcing repeated AES-GCM tag verification on the high-priority `com.vpad.network` queue.
+- **Goal**: Exhaust CPU cycles on MacHost by forcing repeated AES-GCM tag verification on the high-priority `com.tactor.network` queue.
 - **Threat Mitigation**:
   - Incorporate a 4-byte random `sessionID` prefix in the UDP datagram envelope.
   - Validate `sessionID` in constant-time before performing AES-GCM decryption; drop non-matching datagrams with zero cryptographic overhead.
@@ -84,7 +84,7 @@ VirtualTabletPad controls macOS input devices and facilitates local file transfe
    - MacHost does not maintain a trusted device allowlist in the Keychain; it accepts any incoming client that completes the ephemeral X25519 exchange.
 4. **UDP Envelope Lacks Session Identifier**:
    - In Protocol v1, the 56-byte datagram format is `direction (4B) | counter (8B) | ciphertext (28B) | tag (16B)`.
-   - Lacking a `sessionID`, any incoming 56-byte packet causes an AES-GCM tag verification attempt against the current session key on the `com.vpad.network` queue, leaving MacHost vulnerable to CPU exhaustion from packet floods.
+   - Lacking a `sessionID`, any incoming 56-byte packet causes an AES-GCM tag verification attempt against the current session key on the `com.tactor.network` queue, leaving MacHost vulnerable to CPU exhaustion from packet floods.
 5. **Rigid Replay Check Lacks Sliding Window**:
    - Protocol v1 enforces `metadata.counter > lastUDPCounter`. Any legitimate packet that arrives out of order due to Wi-Fi jitter is discarded permanently.
 6. **File Transfer Traversal Hardening**:

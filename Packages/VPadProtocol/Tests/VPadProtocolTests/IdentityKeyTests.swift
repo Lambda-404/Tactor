@@ -24,7 +24,7 @@ final class IdentityKeyTests: XCTestCase {
 
     func testSignAndVerify() throws {
         let key = IdentityKey()
-        let message = "VirtualTabletPad Handshake Transcript 2026".data(using: .utf8)!
+        let message = "Tactor Handshake Transcript 2026".data(using: .utf8)!
 
         let signature = try key.sign(message)
         XCTAssertEqual(signature.count, 64)

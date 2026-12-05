@@ -178,7 +178,7 @@ struct WorkspaceSettingsView: View {
         .sheet(isPresented: $showQRScanner) {
             QRScannerView { code in
                 guard let profile = pairingStore.decode(code) else {
-                    scanError = "That QR code is not a VirtualTabletPad pairing code."
+                    scanError = "That QR code is not a Tactor pairing code."
                     return
                 }
                 scanError = nil
@@ -1254,7 +1254,7 @@ struct WorkspaceSettingsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HardwarePanelCard(title: "About", badge: "v\(version) (\(build))") {
-                    Text("VirtualTabletPad")
+                    Text("Tactor")
                         .font(.system(size: 19, weight: .bold))
                     HardwareDivider()
                     telemetryRow("Version", value: "\(version) (\(build))")

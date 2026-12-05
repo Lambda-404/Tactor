@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/app-icon.png" width="120" height="120" alt="VirtualTabletPad Logo" />
+  <img src="docs/app-icon.png" width="120" height="120" alt="Tactor Logo" />
 </p>
 
-<h1 align="center">VirtualTabletPad</h1>
+<h1 align="center">Tactor</h1>
 
 <p align="center">
   <strong>Transform your iPad into a high-precision Apple Pencil graphics tablet & multi-touch trackpad for Mac</strong>
@@ -28,7 +28,7 @@
 
 ---
 
-**VirtualTabletPad** is an open-source productivity app that turns your iPad into an Apple Pencil graphics tablet and multi-touch trackpad for your Mac.
+**Tactor** is an open-source productivity app that turns your iPad into an Apple Pencil graphics tablet and multi-touch trackpad for your Mac.
 
 It features ultra-low round-trip latency **USB-C connectivity** (~1.4 ms RTT, no Wi-Fi or local network needed), automatic **Wi-Fi Bonjour discovery**, full support for **Apple Pencil Pro hardware gestures** (squeeze, barrel roll, hover, haptic feedback), and end-to-end encryption (E2EE). See [docs/latency.md](docs/latency.md) for full latency pipeline details.
 
@@ -87,11 +87,11 @@ It features ultra-low round-trip latency **USB-C connectivity** (~1.4 ms RTT, no
 
 ---
 
-## ⚖️ How VirtualTabletPad Compares
+## ⚖️ How Tactor Compares
 
-VirtualTabletPad focuses exclusively on **input digitization and gesture control** rather than compressed video display streaming.
+Tactor focuses exclusively on **input digitization and gesture control** rather than compressed video display streaming.
 
-| Feature / Solution | VirtualTabletPad | Apple Sidecar | Universal Control | Astropad Studio | Duet Display |
+| Feature / Solution | Tactor | Apple Sidecar | Universal Control | Astropad Studio | Duet Display |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **Primary Goal** | Graphics Tablet & Trackpad | Screen Extension | Cursor Sharing | Graphics Tablet | Second Display |
 | **Video Stream Overhead** | **None** (Draw on Mac screen) | High (H.264/HEVC) | None | High (Proprietary video) | High (Virtual display) |
@@ -120,10 +120,10 @@ Deep dive into the underlying protocols, benchmarking, and architectural specifi
 
 #### 1. Mac does not respond to Pencil or touch input
 - If Accessibility permission is missing, the connected iPad displays a live amber warning banner at the top of the workspace (automatically clearing once granted).
-- Grant permission in **System Settings → Privacy & Security → Accessibility** for `VirtualTabletPad`.
+- Grant permission in **System Settings → Privacy & Security → Accessibility** for `Tactor`.
 - To completely reset Accessibility permissions:
   ```bash
-  tccutil reset Accessibility com.vpad.MacHost
+  tccutil reset Accessibility com.tactor.MacHost
   ```
 - Restart the MacHost app after re-granting permission.
 
@@ -131,7 +131,7 @@ Deep dive into the underlying protocols, benchmarking, and architectural specifi
 - Check that the USB-C cable supports data transfer (not a charge-only cable) and tap "Trust this Computer" if prompted on iPad.
 - `Host Busy`: Another iPad holds the active exclusive session on the target Mac; disconnect the other client first.
 - `Pairing Required`: Scan the Mac menu bar **Pair iPad…** QR code (supports USB-only or LAN pairing) to establish mutual Ed25519 trust.
-- VirtualTabletPad automatically detects link-local `169.254.x.x` addresses or the native `usbmuxd` tunnel.
+- Tactor automatically detects link-local `169.254.x.x` addresses or the native `usbmuxd` tunnel.
 
 #### 3. Wi-Fi connection fails to discover host
 - Ensure both Mac and iPad are connected to the same Wi-Fi subnet or VLAN.
@@ -208,8 +208,8 @@ The project uses [XcodeGen](https://github.com/yonaskolb/XcodeGen) and Swift 6 w
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/Lambda-404/VirtualTabletPad.git
-cd VirtualTabletPad
+git clone https://github.com/Lambda-404/Tactor.git
+cd Tactor
 
 # 2. Run protocol & MacHost test suites
 make test
@@ -228,14 +228,14 @@ make run-dev
 ### 2. Deploy to iPad
 
 #### Option A: Xcode Deployment (Recommended)
-1. Run `make generate` to generate `VirtualTabletPad.xcodeproj` via XcodeGen (if not generated already).
-2. Open `VirtualTabletPad.xcodeproj`.
+1. Run `make generate` to generate `Tactor.xcodeproj` via XcodeGen (if not generated already).
+2. Open `Tactor.xcodeproj`.
 3. Select the `iPadClient` scheme.
 4. In `Signing & Capabilities`, choose your Apple Development Team (free personal accounts supported).
 5. Connect your iPad, select it as destination, and press **Run**.
 
 #### Option B: Command Line Deployment
-If `VirtualTabletPad.xcodeproj` has not been generated yet, run `make generate` first:
+If `Tactor.xcodeproj` has not been generated yet, run `make generate` first:
 
 ```bash
 make generate
@@ -244,13 +244,13 @@ UDID=<your-iPad-UDID>
 TEAM=<your-Apple-Development-Team-ID>
 
 # Build and sign
-xcodebuild -project VirtualTabletPad.xcodeproj -scheme iPadClient -configuration Debug \
+xcodebuild -project Tactor.xcodeproj -scheme iPadClient -configuration Debug \
   -destination "platform=iOS,id=$UDID" -derivedDataPath /tmp/VPadBuild \
   -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic build
 
 # Install and launch
-xcrun devicectl device install app --device "$UDID" /tmp/VPadBuild/Build/Products/Debug-iphoneos/VirtualTabletPad.app
-xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
+xcrun devicectl device install app --device "$UDID" /tmp/VPadBuild/Build/Products/Debug-iphoneos/Tactor.app
+xcrun devicectl device process launch --device "$UDID" com.tactor.iPadClient
 ```
 
 > **Note**: For self-signed apps, navigate to **Settings → General → VPN & Device Management** on your iPad and trust your certificate. Ensure **Developer Mode** is turned on in **Settings → Privacy & Security**.
@@ -261,7 +261,7 @@ xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
 
 ### 1. USB-C Cable Mode (Recommended, ~1.4 ms)
 1. Connect Mac and iPad with a USB-C cable.
-2. In VirtualTabletPad on iPad, open **Inspector Drawer → Link** and select **USB Cable**.
+2. In Tactor on iPad, open **Inspector Drawer → Link** and select **USB Cable**.
 3. The app establishes a point-to-point link via usbmuxd / link-local (169.254.x.x). The status pill displays `Cable` with latency typically around **1.4–1.8 ms**.
 
 ### 2. Wi-Fi / AWDL Wireless Mode
@@ -276,7 +276,7 @@ xcrun devicectl device process launch --device "$UDID" com.vpad.iPadClient
 To prevent iPadOS system edge gestures (such as swiping up to go home) from interfering with trackpad usage:
 
 1. Go to iPad **Settings → Accessibility → Guided Access**, enable it, and enable the Accessibility Shortcut.
-2. Open VirtualTabletPad, then **triple-click the Power / Top button** to start Guided Access.
+2. Open Tactor, then **triple-click the Power / Top button** to start Guided Access.
 3. The app automatically transitions to **Full Native Mode**:
    - Safety outlines and corner hot-zones hide automatically.
    - All 1- to 5-finger native gestures work without triggering iPadOS system navigation!
@@ -286,7 +286,7 @@ To prevent iPadOS system edge gestures (such as swiping up to go home) from inte
 ## 🏗️ Architecture
 
 ```text
-VirtualTabletPad/
+Tactor/
 ├── Packages/VPadProtocol/              # Core protocol library (SPM)
 │   ├── VPadPacket.swift                # Frozen 28-byte binary packet (Zero heap allocation)
 │   ├── VPadFrames.swift                # Encrypted TCP control payloads & DisplayMetricsPayload
@@ -322,6 +322,6 @@ VirtualTabletPad/
 
 ## 📄 License
 
-VirtualTabletPad is released under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
+Tactor is released under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
 
 You are free to use, modify, and distribute this project. Any modifications to existing MPL-licensed source files must remain available under MPL-2.0, while remaining compatible with App Store distribution and independent cross-platform host implementations. Issues and Pull Requests are warmly welcome!

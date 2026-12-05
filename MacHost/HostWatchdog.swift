@@ -14,7 +14,7 @@ final class HostWatchdog: @unchecked Sendable {
     private let clock: @Sendable () -> TimeInterval
     private let onTimeout: @Sendable () -> Void
     private let queue: DispatchQueue
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "watchdog")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "watchdog")
 
     private var timer: DispatchSourceTimer?
     private var lastPacketTime: TimeInterval
@@ -25,7 +25,7 @@ final class HostWatchdog: @unchecked Sendable {
 
     init(
         timeout: TimeInterval = HostWatchdog.defaultTimeout,
-        queue: DispatchQueue = DispatchQueue(label: "com.vpad.watchdog", qos: .userInteractive),
+        queue: DispatchQueue = DispatchQueue(label: "com.tactor.watchdog", qos: .userInteractive),
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onTimeout: @escaping @Sendable () -> Void
     ) {

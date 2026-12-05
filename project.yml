@@ -1,6 +1,6 @@
-name: VirtualTabletPad
+name: Tactor
 options:
-  bundleIdPrefix: com.vpad
+  bundleIdPrefix: com.tactor
   deploymentTarget:
     macOS: "14.0"
     iOS: "17.5"
@@ -32,8 +32,8 @@ targets:
     info:
       path: MacHost/Info.plist
       properties:
-        CFBundleDisplayName: VirtualTabletPad
-        CFBundleName: VirtualTabletPad
+        CFBundleDisplayName: Tactor
+        CFBundleName: Tactor
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSUIElement: true
@@ -48,8 +48,8 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vpad.MacHost
-        PRODUCT_NAME: VirtualTabletPad
+        PRODUCT_BUNDLE_IDENTIFIER: com.tactor.MacHost
+        PRODUCT_NAME: Tactor
         CURRENT_PROJECT_VERSION: "10"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
@@ -73,10 +73,10 @@ targets:
         product: VPadProtocol
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vpad.MacHostTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.tactor.MacHostTests
         PRODUCT_NAME: MacHostTests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/VirtualTabletPad.app/Contents/MacOS/VirtualTabletPad
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Tactor.app/Contents/MacOS/Tactor
         BUNDLE_LOADER: $(TEST_HOST)
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
@@ -97,8 +97,8 @@ targets:
     info:
       path: iPadClient/Info.plist
       properties:
-        CFBundleDisplayName: VirtualTabletPad
-        CFBundleName: VirtualTabletPad
+        CFBundleDisplayName: Tactor
+        CFBundleName: Tactor
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
@@ -122,8 +122,8 @@ targets:
           - _vpad-tcp._tcp
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.vpad.iPadClient
-        PRODUCT_NAME: VirtualTabletPad
+        PRODUCT_BUNDLE_IDENTIFIER: com.tactor.iPadClient
+        PRODUCT_NAME: Tactor
         CURRENT_PROJECT_VERSION: "28"
         IPHONEOS_DEPLOYMENT_TARGET: "17.5"
         TARGETED_DEVICE_FAMILY: "2"

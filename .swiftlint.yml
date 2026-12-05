@@ -1,4 +1,4 @@
-# Minimal SwiftLint configuration for VirtualTabletPad
+# Minimal SwiftLint configuration for Tactor
 
 included:
   - Packages/VPadProtocol
@@ -11,6 +11,7 @@ excluded:
   - DerivedData
   - .tools
   - .swiftpm
+  - Tactor.xcodeproj
   - VirtualTabletPad.xcodeproj
 
 disabled_rules:

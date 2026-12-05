@@ -63,7 +63,7 @@ final class GestureMapper: @unchecked Sendable {
     static let shared = GestureMapper()
 
     private static let storageKey = "vpad.gestureActions"
-    private static let log = Logger(subsystem: "com.vpad.MacHost", category: "gesture")
+    private static let log = Logger(subsystem: "com.tactor.MacHost", category: "gesture")
 
     private let lock = NSLock()
     private let defaults: UserDefaults

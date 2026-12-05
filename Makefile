@@ -1,11 +1,11 @@
 SHELL := /bin/bash
 
-PROJECT := VirtualTabletPad.xcodeproj
+PROJECT := Tactor.xcodeproj
 SCHEME := MacHost
-MAC_PRODUCT := VirtualTabletPad.app
+MAC_PRODUCT := Tactor.app
 CONFIG ?= Release
-DERIVED ?= /tmp/VirtualTabletPadBuild
-UPLOADS ?= $(CURDIR)/build/vpad_uploads
+DERIVED ?= /tmp/TactorBuild
+UPLOADS ?= $(CURDIR)/build/tactor_uploads
 XCODEGEN ?= $(if $(shell command -v xcodegen 2>/dev/null),$(shell command -v xcodegen 2>/dev/null),$(error xcodegen is not installed. Please install it with 'brew install xcodegen'))
 
 # Prefer a local Apple Development certificate so macOS preserves Accessibility
@@ -20,23 +20,23 @@ MAC_TEAM ?=
 endif
 
 IPAD_CONFIG ?= Debug
-IPAD_DERIVED ?= /tmp/VirtualTabletPadiPad
+IPAD_DERIVED ?= /tmp/TactoriPad
 IPAD_PRODUCT := $(IPAD_DERIVED)/Build/Products/$(IPAD_CONFIG)-iphonesimulator/$(MAC_PRODUCT)
-IPAD_DEVICE_DERIVED ?= /tmp/VirtualTabletPadiPadDevice
+IPAD_DEVICE_DERIVED ?= /tmp/TactoriPadDevice
 IPAD_SIM ?=
 
 .PHONY: help generate test build run run-dev inspector ipad-build ipad-device-build ipad-install ipad-smoke latency-bench package-dmg clean
 
 help:
 	@printf '%s\n' \
-	  'make generate         - regenerate VirtualTabletPad.xcodeproj with XcodeGen' \
-	  'make test             - run the VPadProtocol test suite' \
-	  'make build            - build VirtualTabletPad and stage build/VirtualTabletPad.app' \
+	  'make generate         - regenerate Tactor.xcodeproj with XcodeGen' \
+	  'make test             - run the VPadProtocol and MacHost test suites' \
+	  'make build            - build Tactor and stage build/Tactor.app' \
 	  'make run              - launch the staged Mac app (default ~/Downloads uploads)' \
-	  'make run-dev          - launch the Mac app with uploads in build/vpad_uploads' \
+	  'make run-dev          - launch the Mac app with uploads in build/tactor_uploads' \
 	  'make inspector        - build and run the Tablet Event Inspector tool' \
-	  'make ipad-build       - build VirtualTabletPad for the iOS Simulator' \
-	  'make ipad-device-build - compile-check VirtualTabletPad for a generic iOS device' \
+	  'make ipad-build       - build Tactor for the iOS Simulator' \
+	  'make ipad-device-build - compile-check Tactor for a generic iOS device' \
 	  'make ipad-install     - install/launch on IPAD_SIM=<simulator UDID>' \
 	  'make ipad-smoke       - launch with VPAD_AUTO_SMOKE=1 (debug simulator)' \
 	  'make clean            - remove staged app, uploads and /tmp build dirs'
@@ -112,22 +112,22 @@ ipad-install: ipad-build
 	@test -n "$(IPAD_SIM)" || (echo "Set IPAD_SIM=<simulator UDID>" >&2; exit 1)
 	xcrun simctl boot "$(IPAD_SIM)" 2>/dev/null || true
 	xcrun simctl install "$(IPAD_SIM)" "$(IPAD_PRODUCT)"
-	xcrun simctl launch "$(IPAD_SIM)" com.vpad.iPadClient
+	xcrun simctl launch "$(IPAD_SIM)" com.tactor.iPadClient
 
 ipad-smoke:
 	@test -n "$(IPAD_SIM)" || (echo "Set IPAD_SIM=<booted simulator UDID>" >&2; exit 1)
-	SIMCTL_CHILD_VPAD_AUTO_SMOKE=1 xcrun simctl launch "$(IPAD_SIM)" com.vpad.iPadClient
+	SIMCTL_CHILD_VPAD_AUTO_SMOKE=1 xcrun simctl launch "$(IPAD_SIM)" com.tactor.iPadClient
 
 package-dmg: build
 	mkdir -p build/dmg-staging
-	rm -rf build/dmg-staging/* build/VirtualTabletPad.dmg
+	rm -rf build/dmg-staging/* build/Tactor.dmg
 	cp -R build/$(MAC_PRODUCT) build/dmg-staging/
 	ln -s /Applications build/dmg-staging/Applications
-	hdiutil create -volname "VirtualTabletPad" -srcfolder build/dmg-staging -ov -format UDZO build/VirtualTabletPad.dmg
-	shasum -a 256 build/VirtualTabletPad.dmg > build/VirtualTabletPad.dmg.sha256
-	@echo "Packaged build/VirtualTabletPad.dmg"
+	hdiutil create -volname "Tactor" -srcfolder build/dmg-staging -ov -format UDZO build/Tactor.dmg
+	shasum -a 256 build/Tactor.dmg > build/Tactor.dmg.sha256
+	@echo "Packaged build/Tactor.dmg"
 
 clean:
-	rm -rf build/VirtualTabletPad.app build/MacHost.app build/vpad_uploads
-	rm -rf /tmp/VirtualTabletPadBuild /tmp/VirtualTabletPadBuildDebug /tmp/VPadProtocolBuild
-	rm -rf /tmp/VirtualTabletPadiPad /tmp/VirtualTabletPadiPadDevice
+	rm -rf build/Tactor.app build/VirtualTabletPad.app build/MacHost.app build/tactor_uploads build/vpad_uploads
+	rm -rf /tmp/TactorBuild /tmp/TactorBuildDebug /tmp/VirtualTabletPadBuild /tmp/VirtualTabletPadBuildDebug /tmp/VPadProtocolBuild
+	rm -rf /tmp/TactoriPad /tmp/TactoriPadDevice /tmp/VirtualTabletPadiPad /tmp/VirtualTabletPadiPadDevice

@@ -11,7 +11,7 @@ public enum FileReceiverOutcome: Equatable, Sendable {
 /// Receives one file at a time from the TCP control connection and streams it
 /// to disk in a dedicated directory, verifying SHA-256 and enforcing size & name sanitization.
 public final class FileReceiver: @unchecked Sendable {
-    private static let log = Logger(subsystem: "com.vpad.FileReceiver", category: "files")
+    private static let log = Logger(subsystem: "com.tactor.FileReceiver", category: "files")
 
     private struct Transfer {
         let url: URL

@@ -8,8 +8,8 @@ import os
 final class HostBeacon: @unchecked Sendable {
     static let shared = HostBeacon()
 
-    private let queue = DispatchQueue(label: "com.vpad.host.beacon", qos: .utility)
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "beacon")
+    private let queue = DispatchQueue(label: "com.tactor.host.beacon", qos: .utility)
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "beacon")
     private var timer: DispatchSourceTimer?
     private let port: UInt16 = 8899
 

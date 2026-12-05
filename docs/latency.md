@@ -1,12 +1,12 @@
 # Latency Measurement & Benchmark (§3.5)
 
-This document specifies how VirtualTabletPad measures network and input latency, the exact definitions used across documentation, and how to run `Tools/latency-bench`.
+This document specifies how Tactor measures network and input latency, the exact definitions used across documentation, and how to run `Tools/latency-bench`.
 
 ---
 
 ## 1. Latency Terminology & Definitions
 
-In remote input devices, "latency" often conflates transport transmission time with full display pipeline delay. VirtualTabletPad strictly distinguishes between these two concepts:
+In remote input devices, "latency" often conflates transport transmission time with full display pipeline delay. Tactor strictly distinguishes between these two concepts:
 
 ```
 [Stylus Tip on Glass]
@@ -53,7 +53,7 @@ $$\text{Latency}_{\text{touch-to-cursor}} = T_{\text{digitizer}} + T_{\text{clie
 | Mac Display Refresh & Composition | ~8.3 – 16.6 ms | ~4.1 – 8.3 ms |
 | **Total Glass-to-Glass Latency** | **~14 – 22 ms** | **~9 – 14 ms** |
 
-> **IMPORTANT**: Marketing materials or descriptions must never advertise transport RTT (~1ms) as glass-to-glass touch latency (~12-18ms). VirtualTabletPad explicitly reports transport RTT as transport metrics and clearly explains display scanout contributions.
+> **IMPORTANT**: Marketing materials or descriptions must never advertise transport RTT (~1ms) as glass-to-glass touch latency (~12-18ms). Tactor explicitly reports transport RTT as transport metrics and clearly explains display scanout contributions.
 
 ---
 

@@ -43,7 +43,7 @@ struct HardwareWorkspaceView: View {
 
                 if coordinator.isConnected && !coordinator.isHostAccessibilityTrusted {
                     statusWarningBanner(
-                        message: "Mac 端未开启「辅助功能」权限，无法控制光标。请在 Mac 系统设置 → 隐私与安全性 → 辅助功能中勾选 VirtualTabletPad",
+                        message: "Mac 端未开启「辅助功能」权限，无法控制光标。请在 Mac 系统设置 → 隐私与安全性 → 辅助功能中勾选 Tactor",
                         actionTitle: nil
                     ) {}
                 } else if !coordinator.isConnected, let error = coordinator.lastError, !error.isEmpty {

@@ -44,7 +44,7 @@ jobs:
         with:
           path: |
             ~/.swiftpm/cache
-            /tmp/VirtualTabletPadBuild/SourcePackages
+            /tmp/TactorBuild/SourcePackages
             /tmp/VPadProtocolBuild
           key: ${{ runner.os }}-spm-${{ hashFiles('Packages/VPadProtocol/Package.swift', 'project.yml') }}
           restore-keys: |

@@ -7,12 +7,12 @@ import os
 import VPadProtocol
 
 /// Synthesizes macOS input events. All calls are expected from the single
-/// `com.vpad.network` serial queue; macro key-ups are posted on a separate
+/// `com.tactor.network` serial queue; macro key-ups are posted on a separate
 /// utility queue and do not mutate injector state.
 final class EventInjector: @unchecked Sendable {
     static let shared = EventInjector()
 
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "inject")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "inject")
     private let eventSource: CGEventSource?
     private let poster: any EventPosting
     private let screenBoundsProvider: @Sendable () -> CGRect
@@ -21,7 +21,7 @@ final class EventInjector: @unchecked Sendable {
     private let warpCursorHandler: @Sendable (CGPoint) -> Void
     private let clockProvider: @Sendable () -> TimeInterval
     private let wakeDisplayHandler: (@Sendable () -> Void)?
-    private let macroQueue = DispatchQueue(label: "com.vpad.macro", qos: .utility)
+    private let macroQueue = DispatchQueue(label: "com.tactor.macro", qos: .utility)
     private let stateLock = NSRecursiveLock()
     private let isDryRun: Bool
 
@@ -377,7 +377,7 @@ final class EventInjector: @unchecked Sendable {
         }
         var assertionID: IOPMAssertionID = 0
         _ = IOPMAssertionDeclareUserActivity(
-            "VirtualTabletPad" as CFString,
+            "Tactor" as CFString,
             kIOPMUserActiveLocal,
             &assertionID
         )

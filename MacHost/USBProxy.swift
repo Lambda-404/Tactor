@@ -9,7 +9,7 @@ import os
 final class USBProxy: @unchecked Sendable {
     static let shared = USBProxy()
 
-    private let log = Logger(subsystem: "com.vpad.MacHost", category: "usb")
+    private let log = Logger(subsystem: "com.tactor.MacHost", category: "usb")
     private let lock = NSLock()
     private var thread: Thread?
     private var running = false
@@ -31,7 +31,7 @@ final class USBProxy: @unchecked Sendable {
         let thread = Thread { [weak self] in
             self?.runLoop()
         }
-        thread.name = "com.vpad.usb.proxy"
+        thread.name = "com.tactor.usb.proxy"
         thread.qualityOfService = .userInteractive
         self.thread = thread
         lock.unlock()
@@ -236,8 +236,8 @@ final class USBProxy: @unchecked Sendable {
     private func listUSBDevice(_ fd: Int32) -> Int? {
         let request: [String: Any] = [
             "MessageType": "ListDevices",
-            "ClientVersionString": "VirtualTabletPad",
-            "ProgName": "VirtualTabletPad",
+            "ClientVersionString": "Tactor",
+            "ProgName": "Tactor",
         ]
         guard sendPlist(fd, request, tag: 1) else { return nil }
 

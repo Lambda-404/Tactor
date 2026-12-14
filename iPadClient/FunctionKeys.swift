@@ -32,6 +32,13 @@ struct FunctionKeysDeckView: View {
     @ObservedObject var coordinator: SessionCoordinator
     var compact: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var palette: TactorPalette {
+        TactorPalette.resolved(for: colorScheme, contrast: colorSchemeContrast)
+    }
+
     private var fnColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 8), count: compact ? 4 : 6)
     }
@@ -41,43 +48,66 @@ struct FunctionKeysDeckView: View {
     }
 
     var body: some View {
+        let remoteReady = coordinator.canAcceptRemoteInput
+        let targetMac = coordinator.lastKnownPeerName ?? coordinator.peerName ?? "Mac"
+        let profileSummary = "Target: \(targetMac) · Profile: \(coordinator.activeProfile.name)"
+
         VStack(alignment: .leading, spacing: 14) {
-            HardwarePanelCard(
-                title: "Function Keys",
-                badge: coordinator.activeProfile.name
-            ) {
-                LazyVGrid(columns: fnColumns, spacing: 8) {
-                    ForEach(FunctionKey.allCases) { key in
-                        functionButton(key)
+            if !remoteReady {
+                HardwarePanelCard {
+                    HStack(spacing: 10) {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.statusWarning)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Controls Paused")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(coordinator.presentationState.statusReason ?? coordinator.presentationState.headline)
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
                     }
                 }
             }
 
-            HardwarePanelCard(title: "System Controls") {
+            HardwarePanelCard(
+                title: "Function Keys",
+                badge: profileSummary
+            ) {
+                LazyVGrid(columns: fnColumns, spacing: 8) {
+                    ForEach(FunctionKey.allCases) { key in
+                        functionButton(key, enabled: remoteReady)
+                    }
+                }
+            }
+
+            HardwarePanelCard(title: "System Controls", badge: remoteReady ? "Live" : "Paused") {
                 LazyVGrid(columns: systemColumns, spacing: 8) {
-                    systemButton(.brightnessDown, title: "Bright −", symbol: "sun.min")
-                    systemButton(.brightnessUp, title: "Bright +", symbol: "sun.max")
-                    systemButton(.missionControl, title: "Mission", symbol: "rectangle.3.group")
-                    systemButton(.appExpose, title: "Exposé", symbol: "rectangle.on.rectangle")
-                    systemButton(.desktopLeft, title: "Space ←", symbol: "chevron.left.2")
-                    systemButton(.desktopRight, title: "Space →", symbol: "chevron.right.2")
-                    systemButton(.launchpad, title: "Apps", symbol: "square.grid.3x3")
-                    systemButton(.playPause, title: "Play/Pause", symbol: "playpause")
-                    systemButton(.previousTrack, title: "Prev", symbol: "backward.end")
-                    systemButton(.nextTrack, title: "Next", symbol: "forward.end")
-                    systemButton(.volumeDown, title: "Vol −", symbol: "speaker.minus")
-                    systemButton(.volumeUp, title: "Vol +", symbol: "speaker.plus")
-                    systemButton(.mute, title: "Mute", symbol: "speaker.slash")
+                    systemButton(.brightnessDown, title: "Bright −", spokenLabel: "Decrease Display Brightness", symbol: "sun.min", enabled: remoteReady)
+                    systemButton(.brightnessUp, title: "Bright +", spokenLabel: "Increase Display Brightness", symbol: "sun.max", enabled: remoteReady)
+                    systemButton(.missionControl, title: "Mission", spokenLabel: "Mission Control", symbol: "rectangle.3.group", enabled: remoteReady)
+                    systemButton(.appExpose, title: "Exposé", spokenLabel: "Application Windows (App Exposé)", symbol: "rectangle.on.rectangle", enabled: remoteReady)
+                    systemButton(.desktopLeft, title: "Space ←", spokenLabel: "Move Left a Space", symbol: "chevron.left.2", enabled: remoteReady)
+                    systemButton(.desktopRight, title: "Space →", spokenLabel: "Move Right a Space", symbol: "chevron.right.2", enabled: remoteReady)
+                    systemButton(.launchpad, title: "Apps", spokenLabel: "Launchpad and Applications", symbol: "square.grid.3x3", enabled: remoteReady)
+                    systemButton(.playPause, title: "Play/Pause", spokenLabel: "Play or Pause Media", symbol: "playpause", enabled: remoteReady)
+                    systemButton(.previousTrack, title: "Prev", spokenLabel: "Previous Track", symbol: "backward.end", enabled: remoteReady)
+                    systemButton(.nextTrack, title: "Next", spokenLabel: "Next Track", symbol: "forward.end", enabled: remoteReady)
+                    systemButton(.volumeDown, title: "Vol −", spokenLabel: "Decrease Volume", symbol: "speaker.minus", enabled: remoteReady)
+                    systemButton(.volumeUp, title: "Vol +", spokenLabel: "Increase Volume", symbol: "speaker.plus", enabled: remoteReady)
+                    systemButton(.mute, title: "Mute", spokenLabel: "Mute Audio", symbol: "speaker.slash", enabled: remoteReady)
                 }
             }
         }
     }
 
-    private func functionButton(_ key: FunctionKey) -> some View {
+    private func functionButton(_ key: FunctionKey, enabled: Bool) -> some View {
         let customAction = coordinator.actionForFunctionKey(key)
         return HardwareKeycapButton(
             isActive: customAction != nil,
-            accent: HardwarePalette.amber,
+            ramp: .warmTactile,
             cornerRadius: 9
         ) {
             if let customAction {
@@ -91,16 +121,16 @@ struct FunctionKeysDeckView: View {
                 HStack {
                     Text(key.title)
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.inkPrimary)
                     if customAction != nil {
                         Spacer(minLength: 2)
-                        HardwareLED(color: HardwarePalette.amber, isLit: true, size: 4.5)
+                        HardwareLED(color: palette.tactileMid, isLit: true, size: 4.5)
                     }
                 }
                 if let customAction {
                     Text(ActionDisplayFormatter.describe(customAction))
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(HardwarePalette.amber)
+                        .foregroundStyle(palette.tactileBadgeInk)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -108,9 +138,20 @@ struct FunctionKeysDeckView: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 42)
         }
+        .disabled(!enabled)
+        .opacity(enabled ? 1.0 : 0.45)
+        .accessibilityLabel(
+            customAction.map { "\(key.title), \(ActionDisplayFormatter.describe($0))" } ?? key.title
+        )
     }
 
-    private func systemButton(_ action: SystemAction, title: String, symbol: String) -> some View {
+    private func systemButton(
+        _ action: SystemAction,
+        title: String,
+        spokenLabel: String,
+        symbol: String,
+        enabled: Bool
+    ) -> some View {
         HardwareKeycapButton(cornerRadius: 9) {
             coordinator.sendSystemAction(action)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -118,46 +159,54 @@ struct FunctionKeysDeckView: View {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(HardwarePalette.cyan)
+                    .foregroundStyle(palette.energyBadgeInk)
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 38)
         }
+        .disabled(!enabled)
+        .opacity(enabled ? 1.0 : 0.45)
+        .accessibilityLabel(spokenLabel)
     }
 }
 
 struct FunctionPadView: View {
     @ObservedObject var coordinator: SessionCoordinator
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var palette: TactorPalette {
+        TactorPalette.resolved(for: colorScheme, contrast: colorSchemeContrast)
+    }
 
     var body: some View {
+        let targetMac = coordinator.lastKnownPeerName ?? coordinator.peerName ?? "Mac"
         ZStack {
-            HardwarePalette.chassis.ignoresSafeArea()
+            palette.canvasChassis.ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Mac Shortcuts")
+                        Text("\(targetMac) · Profile: \(coordinator.activeProfile.name)")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
-                        Text("Function Keys")
+                            .foregroundStyle(palette.inkSecondary)
+                        Text("Function Keys & System Controls")
                             .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(palette.inkPrimary)
                     }
                     Spacer()
-                    Button {
+                    HardwareKeycapButton(cornerRadius: 16) {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(palette.inkPrimary)
                             .frame(width: 32, height: 32)
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
-                    .liquidGlass(in: Circle(), interactive: true)
                     .accessibilityLabel("Close Function Keys")
                 }
                 .padding(.horizontal, 20)
@@ -171,6 +220,5 @@ struct FunctionPadView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }

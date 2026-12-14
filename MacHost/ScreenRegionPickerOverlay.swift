@@ -231,9 +231,10 @@ private final class ScreenRegionSelectionView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let overlayPalette = MacPalette.dark()
 
         ctx.saveGState()
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.32).cgColor)
+        ctx.setFillColor(overlayPalette.canvasChassisRGB.nsColor.withAlphaComponent(0.42).cgColor)
         ctx.fill(bounds)
 
         if let rect = localSelectionRect, rect.width >= 2, rect.height >= 2 {
@@ -242,17 +243,21 @@ private final class ScreenRegionSelectionView: NSView {
             ctx.fill(rect)
             ctx.setBlendMode(.normal)
 
-            ctx.setStrokeColor(NSColor.systemCyan.cgColor)
-            ctx.setLineWidth(2.0)
+            // Crisp cobalt-periwinkle perimeter rim
+            ctx.setStrokeColor(overlayPalette.energyMidRGB.nsColor.cgColor)
+            ctx.setLineWidth(1.75)
             ctx.stroke(rect)
 
-            drawSizeBadge(for: rect)
+            // Luminous cyan corner L-brackets (optical corner emphasis)
+            drawCornerBrackets(in: ctx, rect: rect, color: overlayPalette.energyTipRGB.nsColor)
+
+            drawSizeBadge(for: rect, palette: overlayPalette)
         } else {
-            drawInstructionBanner()
+            drawInstructionBanner(palette: overlayPalette)
         }
 
         if let cursor = cursorPoint {
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.55).cgColor)
+            ctx.setStrokeColor(overlayPalette.inkPrimaryRGB.nsColor.withAlphaComponent(0.48).cgColor)
             ctx.setLineWidth(1.0)
             ctx.setLineDash(phase: 0, lengths: [4, 4])
             ctx.move(to: CGPoint(x: bounds.minX, y: cursor.y))
@@ -264,14 +269,43 @@ private final class ScreenRegionSelectionView: NSView {
         ctx.restoreGState()
     }
 
-    private func drawInstructionBanner() {
+    private func drawCornerBrackets(in ctx: CGContext, rect: CGRect, color: NSColor) {
+        let arm = min(14.0, min(rect.width, rect.height) * 0.35)
+        guard arm >= 4 else { return }
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(2.75)
+        ctx.setLineCap(.round)
+
+        // Top-left (maxY in AppKit)
+        ctx.move(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+        ctx.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        // Top-right
+        ctx.move(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        // Bottom-left
+        ctx.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        ctx.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+        // Bottom-right
+        ctx.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private func drawInstructionBanner(palette: MacPalette) {
         let text = "Drag to select screen mapping region · Esc to cancel"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: palette.inkPrimaryRGB.nsColor
         ]
         let size = (text as NSString).size(withAttributes: attrs)
-        let padX: CGFloat = 16
+        let padX: CGFloat = 18
         let padY: CGFloat = 10
         let pill = CGRect(
             x: bounds.midX - (size.width + padX * 2) / 2,
@@ -280,15 +314,15 @@ private final class ScreenRegionSelectionView: NSView {
             height: size.height + padY * 2
         )
         let path = NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2)
-        NSColor.black.withAlphaComponent(0.72).setFill()
+        palette.surfaceElevatedRGB.nsColor.withAlphaComponent(0.95).setFill()
         path.fill()
-        NSColor.white.withAlphaComponent(0.2).setStroke()
-        path.lineWidth = 1
+        palette.energyMidRGB.nsColor.withAlphaComponent(0.70).setStroke()
+        path.lineWidth = 1.25
         path.stroke()
         (text as NSString).draw(at: CGPoint(x: pill.minX + padX, y: pill.minY + padY), withAttributes: attrs)
     }
 
-    private func drawSizeBadge(for rect: CGRect) {
+    private func drawSizeBadge(for rect: CGRect, palette: MacPalette) {
         let w = Int(rect.width.rounded())
         let h = Int(rect.height.rounded())
         let gcdVal = gcd(max(w, 1), max(h, 1))
@@ -296,7 +330,7 @@ private final class ScreenRegionSelectionView: NSView {
         let text = "\(w) × \(h) px\(aspectText)"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: palette.inkPrimaryRGB.nsColor
         ]
         let size = (text as NSString).size(withAttributes: attrs)
         let padX: CGFloat = 10
@@ -308,9 +342,12 @@ private final class ScreenRegionSelectionView: NSView {
             width: size.width + padX * 2,
             height: size.height + padY * 2
         )
-        let path = NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6)
-        NSColor.black.withAlphaComponent(0.78).setFill()
+        let path = NSBezierPath(roundedRect: badge, xRadius: 7, yRadius: 7)
+        palette.surfaceElevatedRGB.nsColor.withAlphaComponent(0.96).setFill()
         path.fill()
+        palette.energyMidRGB.nsColor.withAlphaComponent(0.70).setStroke()
+        path.lineWidth = 1.1
+        path.stroke()
         (text as NSString).draw(at: CGPoint(x: badge.minX + padX, y: badge.minY + padY), withAttributes: attrs)
     }
 

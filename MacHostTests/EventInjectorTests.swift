@@ -486,4 +486,32 @@ final class EventInjectorTests: XCTestCase {
         ))
         XCTAssertEqual(state.wakeCount, 2)
     }
+
+    func testReleaseAllDoesNotEmitSpuriousModifierKeyUpsWhenNoModifiersHeld() {
+        injector.inject(VPadPacket.stylusStroke(
+            x: 0.4,
+            y: 0.5,
+            pressure: 0.6,
+            tiltX: 0,
+            tiltY: 0,
+            rollAngle: 0,
+            phase: .began
+        ))
+        injector.inject(VPadPacket.keyboardPress(keyCode: 6, phase: .began, modifiers: 0))
+        poster.clear()
+
+        injector.releaseAll()
+
+        let keyUpCodes = poster.events
+            .filter { $0.type == .keyUp }
+            .map { UInt16($0.rawEvent.getIntegerValueField(.keyboardEventKeycode)) }
+
+        XCTAssertTrue(keyUpCodes.contains(6))
+        XCTAssertFalse(keyUpCodes.contains(55))
+        XCTAssertFalse(keyUpCodes.contains(56))
+        XCTAssertFalse(keyUpCodes.contains(58))
+        XCTAssertFalse(keyUpCodes.contains(59))
+        XCTAssertTrue(poster.events.contains { $0.type == .leftMouseUp })
+        XCTAssertFalse(injector.hasHeldState)
+    }
 }

@@ -219,22 +219,31 @@ struct AreaMappingView: View {
     static let windowID = "area-mapping"
     @StateObject private var viewModel = AreaMappingViewModel.shared
 
-    // Local drag drafts so continuous mouse dragging does not flood TCP with metrics.
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     @State private var draftCustomRegion: MappingRegion?
     @State private var dragStartCustomRegion: MappingRegion?
     @State private var draftTabletPortion: MappingRegion?
     @State private var dragStartTabletPortion: MappingRegion?
 
+    private var palette: MacPalette {
+        MacPalette.resolved(for: colorScheme, contrast: colorSchemeContrast)
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                screenAreaSection
-                tabletAreaSection
-                controlsFooter
+        ZStack {
+            palette.canvasChassis.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 16) {
+                    screenAreaSection
+                    tabletAreaSection
+                    controlsFooter
+                }
+                .padding(20)
             }
-            .padding(20)
         }
-        .frame(minWidth: 640, minHeight: 700)
+        .frame(minWidth: 660, minHeight: 720)
         .onAppear {
             viewModel.refreshScreens()
         }
@@ -254,95 +263,95 @@ struct AreaMappingView: View {
     }
 
     private var screenAreaSection: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Mac Screen Area")
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        ScreenRegionPickerOverlay.shared.beginSelection { cgRect, displayID in
-                            guard let cgRect else { return }
-                            if let displayID {
-                                viewModel.config.screenScope = .specificDisplay
-                                viewModel.config.targetDisplayID = displayID
-                            } else {
-                                viewModel.config.screenScope = .allDisplays
-                                viewModel.config.targetDisplayID = nil
-                            }
-                            viewModel.config.customRegion = MappingRegion.from(cgRect: cgRect)
-                        }
-                    } label: {
-                        Label("Select on Screen…", systemImage: "viewfinder")
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
+        let targetBounds = currentTargetBounds()
+        let badge = "\(Int(targetBounds.width)) × \(Int(targetBounds.height))"
 
-                Picker("Screen Mode", selection: Binding(
-                    get: { screenScopeMode },
-                    set: { next in
-                        switch next {
-                        case .allDisplays:
-                            viewModel.config.screenScope = .allDisplays
-                            viewModel.config.targetDisplayID = nil
-                            viewModel.config.customRegion = nil
-                        case .mainDisplay:
-                            viewModel.config.screenScope = .mainDisplay
-                            viewModel.config.targetDisplayID = nil
-                            viewModel.config.customRegion = nil
-                        case .specificDisplay:
-                            viewModel.config.screenScope = .specificDisplay
-                            if viewModel.config.targetDisplayID == nil {
-                                viewModel.config.targetDisplayID = viewModel.availableScreens.first?.id
-                            }
-                            viewModel.config.customRegion = nil
-                        case .customRegion:
-                            let bounds = currentTargetBounds()
-                            let w = bounds.width * 0.6
-                            let h = bounds.height * 0.6
-                            viewModel.config.customRegion = MappingRegion(
-                                x: Double(bounds.minX + (bounds.width - w) / 2.0),
-                                y: Double(bounds.minY + (bounds.height - h) / 2.0),
-                                width: Double(w),
-                                height: Double(h)
-                            )
-                        }
+        return MacStudioCard(title: "Mac Screen Area", badge: badge) {
+            Button {
+                ScreenRegionPickerOverlay.shared.beginSelection { cgRect, displayID in
+                    guard let cgRect else { return }
+                    if let displayID {
+                        viewModel.config.screenScope = .specificDisplay
+                        viewModel.config.targetDisplayID = displayID
+                    } else {
+                        viewModel.config.screenScope = .allDisplays
+                        viewModel.config.targetDisplayID = nil
                     }
-                )) {
-                    ForEach(ScreenScopeMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+                    viewModel.config.customRegion = MappingRegion.from(cgRect: cgRect)
                 }
-                .pickerStyle(.segmented)
-
-                if screenScopeMode == .specificDisplay, viewModel.availableScreens.count > 1 {
-                    Picker("Target Display", selection: Binding(
-                        get: { viewModel.config.targetDisplayID ?? viewModel.availableScreens.first?.id ?? 0 },
-                        set: { nextID in
-                            viewModel.config.screenScope = .specificDisplay
-                            viewModel.config.targetDisplayID = nextID
-                        }
-                    )) {
-                        ForEach(viewModel.availableScreens) { screen in
-                            Text("\(screen.name) (\(screen.resolution))").tag(screen.id)
-                        }
-                    }
-                }
-
-                multiMonitorTopologyCanvas
-                    .frame(height: 210)
+            } label: {
+                Label("Select on Screen…", systemImage: "viewfinder")
             }
-            .padding(6)
+            .buttonStyle(MacPrimaryButtonStyle(cornerRadius: 9))
+        } content: {
+            HStack(spacing: 6) {
+                ForEach(ScreenScopeMode.allCases) { mode in
+                    Button(mode.title) {
+                        selectScreenScopeMode(mode)
+                    }
+                    .buttonStyle(MacChipButtonStyle(isSelected: screenScopeMode == mode))
+                }
+                Spacer()
+            }
+
+            if screenScopeMode == .specificDisplay, viewModel.availableScreens.count > 1 {
+                HStack(spacing: 6) {
+                    Text("Display:")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    ForEach(viewModel.availableScreens) { screen in
+                        let selected = (viewModel.config.targetDisplayID ?? viewModel.availableScreens.first?.id) == screen.id
+                        Button("\(screen.name) (\(screen.resolution))") {
+                            viewModel.config.screenScope = .specificDisplay
+                            viewModel.config.targetDisplayID = screen.id
+                        }
+                        .buttonStyle(MacChipButtonStyle(isSelected: selected))
+                    }
+                    Spacer()
+                }
+            }
+
+            multiMonitorTopologyCanvas
+                .frame(height: 184)
+        }
+    }
+
+    private func selectScreenScopeMode(_ next: ScreenScopeMode) {
+        switch next {
+        case .allDisplays:
+            viewModel.config.screenScope = .allDisplays
+            viewModel.config.targetDisplayID = nil
+            viewModel.config.customRegion = nil
+        case .mainDisplay:
+            viewModel.config.screenScope = .mainDisplay
+            viewModel.config.targetDisplayID = nil
+            viewModel.config.customRegion = nil
+        case .specificDisplay:
+            viewModel.config.screenScope = .specificDisplay
+            if viewModel.config.targetDisplayID == nil {
+                viewModel.config.targetDisplayID = viewModel.availableScreens.first?.id
+            }
+            viewModel.config.customRegion = nil
+        case .customRegion:
+            let bounds = currentTargetBounds()
+            let w = bounds.width * 0.6
+            let h = bounds.height * 0.6
+            viewModel.config.customRegion = MappingRegion(
+                x: Double(bounds.minX + (bounds.width - w) / 2.0),
+                y: Double(bounds.minY + (bounds.height - h) / 2.0),
+                width: Double(w),
+                height: Double(h)
+            )
         }
     }
 
     private var multiMonitorTopologyCanvas: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.surfaceRecessed)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.boundary, lineWidth: 1)
                 )
 
             GeometryReader { geo in
@@ -364,7 +373,6 @@ struct AreaMappingView: View {
                 }
 
                 ZStack(alignment: .topLeading) {
-                    // Render every physical screen in the topology
                     ForEach(viewModel.availableScreens) { screen in
                         let rect = toCanvas(screen.frame)
                         let isSelectedDisplay = (viewModel.config.screenScope == .specificDisplay && viewModel.config.targetDisplayID == screen.id)
@@ -372,19 +380,23 @@ struct AreaMappingView: View {
                             || (viewModel.config.screenScope == .allDisplays)
 
                         ZStack {
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(Color.primary.opacity(isSelectedDisplay ? 0.11 : 0.05))
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelectedDisplay ? palette.surfaceRaised : palette.surfaceElevated.opacity(0.65))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .stroke(Color.primary.opacity(isSelectedDisplay ? 0.45 : 0.2), lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(
+                                            isSelectedDisplay ? palette.boundaryStrong : palette.boundary,
+                                            lineWidth: 1
+                                        )
                                 )
                             VStack(spacing: 2) {
                                 Text(screen.name)
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(palette.inkPrimary)
                                     .lineLimit(1)
                                 Text(screen.resolution)
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(palette.inkSecondary)
                             }
                             .padding(4)
                         }
@@ -399,7 +411,6 @@ struct AreaMappingView: View {
                         }
                     }
 
-                    // Active screen region overlay
                     let activeRegion = draftCustomRegion ?? viewModel.config.customRegion
                     let targetBounds = activeRegion?.cgRect ?? currentTargetBounds()
                     let targetCanvasRect = toCanvas(targetBounds)
@@ -412,11 +423,20 @@ struct AreaMappingView: View {
                             scale: scale
                         )
                     } else {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.accentColor.opacity(0.16))
+                        let activeShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        activeShape
+                            .fill(palette.energyMid.opacity(palette.isDark ? 0.16 : 0.10))
+                            .macIlluminatedRim(
+                                in: activeShape,
+                                ramp: .coolEnergy,
+                                intensity: 0.95,
+                                coreOrigin: .topLeading
+                            )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .stroke(Color.accentColor, lineWidth: 2)
+                                CornerMarkersOverlay(
+                                    labels: mappedCornerLabels(degrees: viewModel.config.effectiveOrientationDegrees),
+                                    color: palette.energyTip
+                                )
                             )
                             .frame(width: targetCanvasRect.width, height: targetCanvasRect.height)
                             .position(x: targetCanvasRect.midX, y: targetCanvasRect.midY)
@@ -433,21 +453,31 @@ struct AreaMappingView: View {
         union: CGRect,
         scale: CGFloat
     ) -> some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color.accentColor.opacity(0.22))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(Color.accentColor, lineWidth: 2)
+        let boxShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            boxShape
+                .fill(palette.energyMid.opacity(palette.isDark ? 0.20 : 0.12))
+                .macIlluminatedRim(
+                    in: boxShape,
+                    ramp: .coolEnergy,
+                    intensity: 1.0,
+                    coreOrigin: .topLeading
                 )
                 .overlay(alignment: .bottomLeading) {
                     Text("\(Int(region.width.rounded()))×\(Int(region.height.rounded()))")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(.white)
-                        .padding(4)
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(palette.surfaceElevated)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(palette.energyMid.opacity(0.65), lineWidth: 1)
+                                )
+                        )
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(5)
                 }
                 .frame(width: canvasRect.width, height: canvasRect.height)
                 .position(x: canvasRect.midX, y: canvasRect.midY)
@@ -476,9 +506,9 @@ struct AreaMappingView: View {
             ForEach(CornerHandle.allCases, id: \.self) { handle in
                 let pt = cornerPoint(for: handle, in: canvasRect)
                 Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 2))
-                    .frame(width: 11, height: 11)
+                    .fill(palette.surfaceElevated)
+                    .overlay(Circle().stroke(palette.energyTip, lineWidth: 2))
+                    .frame(width: 12, height: 12)
                     .position(pt)
                     .gesture(
                         DragGesture(minimumDistance: 1)
@@ -512,50 +542,42 @@ struct AreaMappingView: View {
     // MARK: - Bottom Section: iPad Tablet Area Interactive Canvas
 
     private var tabletAreaSection: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("iPad Tablet Area")
-                        .font(.headline)
-                    Spacer()
-                    let portion = draftTabletPortion ?? viewModel.config.tabletPortion ?? MappingRegion(x: 0, y: 0, width: 1, height: 1)
-                    Text("\(Int((portion.width * portion.height * 100).rounded()))% Canvas")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+        let portion = draftTabletPortion ?? viewModel.config.tabletPortion ?? MappingRegion(x: 0, y: 0, width: 1, height: 1)
+        var previewConfig = viewModel.config
+        previewConfig.tabletPortion = portion
+        let screenBounds = currentTargetBounds()
+        let effectivePct = previewConfig.effectiveAreaPercentage(for: screenBounds)
 
-                HStack(spacing: 8) {
-                    Button("Full (100%)") {
-                        viewModel.config.tabletPortion = nil
+        return MacStudioCard(title: "iPad Mappable Surface", badge: "\(effectivePct)% of mappable surface") {
+            HStack(spacing: 8) {
+                ForEach([
+                    ("Full (100%)", Optional<MappingRegion>.none),
+                    ("Center 75% W×H (56%)", MappingRegion.centered(scale: 0.75)),
+                    ("Bottom-Left 50%", MappingRegion(x: 0.0, y: 0.5, width: 0.5, height: 0.5)),
+                    ("Bottom-Right 50%", MappingRegion(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+                ], id: \.0) { label, target in
+                    let current = viewModel.config.tabletPortion
+                    let isSelected = (target == nil && current == nil) || (target == current)
+                    Button(label) {
+                        viewModel.config.tabletPortion = target
                     }
-                    Button("Center 75%") {
-                        viewModel.config.tabletPortion = MappingRegion.centered(scale: 0.75)
-                    }
-                    Button("BL 50%") {
-                        viewModel.config.tabletPortion = MappingRegion(x: 0.0, y: 0.5, width: 0.5, height: 0.5)
-                    }
-                    Button("BR 50%") {
-                        viewModel.config.tabletPortion = MappingRegion(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
-                    }
-                    Spacer()
+                    .buttonStyle(MacChipButtonStyle(isSelected: isSelected))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                tabletPortionInteractiveCanvas
-                    .frame(height: 210)
+                Spacer()
             }
-            .padding(6)
+
+            tabletPortionInteractiveCanvas
+                .frame(height: 192)
         }
     }
 
     private var tabletPortionInteractiveCanvas: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.surfaceRecessed)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.boundary, lineWidth: 1)
                 )
 
             GeometryReader { geo in
@@ -570,6 +592,9 @@ struct AreaMappingView: View {
                 let portion = draftTabletPortion ?? viewModel.config.tabletPortion ?? MappingRegion(x: 0, y: 0, width: 1, height: 1)
                 let screenBounds = currentTargetBounds()
                 let effectiveNorm = previewEffectiveRect(portion: portion, screenBounds: screenBounds)
+                let hasDistinctIntersection = viewModel.config.mappingMode == .forceProportions
+                    && (abs(Double(effectiveNorm.width) - portion.width) > 0.008
+                        || abs(Double(effectiveNorm.height) - portion.height) > 0.008)
 
                 let portionCanvasRect = CGRect(
                     x: frameOriginX + CGFloat(portion.x) * frameW,
@@ -586,38 +611,66 @@ struct AreaMappingView: View {
                 )
 
                 ZStack(alignment: .topLeading) {
-                    // Full iPad surface + diagonal hatch deadzone
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.primary.opacity(0.06))
+                    // 1. Full iPad tablet chassis + diagonal hatch deadzone
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.surfaceElevated.opacity(0.75))
                         .overlay {
-                            DiagonalHatchView()
-                                .opacity(0.25)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                            DiagonalHatchView(color: palette.inkMuted.opacity(0.18))
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color.primary.opacity(0.25), lineWidth: 1.5)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(palette.boundaryStrong, lineWidth: 1.2)
                         )
                         .frame(width: frameW, height: frameH)
                         .position(x: frameOriginX + frameW / 2.0, y: frameOriginY + frameH / 2.0)
 
-                    // Active 1:1 surface inside portion (may differ from portion if Force Proportions crops deadzone)
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.accentColor.opacity(0.25))
+                    // 2. Plane A: User-selected Tablet Portion
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(palette.energyBase.opacity(palette.isDark ? 0.14 : 0.09))
+                        .frame(width: portionCanvasRect.width, height: portionCanvasRect.height)
+                        .position(x: portionCanvasRect.midX, y: portionCanvasRect.midY)
+                        .allowsHitTesting(false)
+
+                    // 3. Plane B / Intersection: Active aspect-matched overlap (Third-color violet-periwinkle when Keep Aspect Ratio crops)
+                    let activeColor = hasDistinctIntersection ? palette.intersectionCool : palette.energyMid
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(activeColor.opacity(palette.isDark ? 0.25 : 0.16))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color.accentColor, lineWidth: 2)
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(activeColor, lineWidth: 2)
                         )
+                        .overlay(
+                            CornerMarkersOverlay(
+                                labels: ("TL", "TR", "BL", "BR"),
+                                color: activeColor
+                            )
+                        )
+                        .overlay(alignment: .top) {
+                            Text("Top ↑")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(activeColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(palette.surfaceElevated.opacity(0.92))
+                                )
+                                .padding(.top, 3)
+                        }
                         .frame(width: effectiveCanvasRect.width, height: effectiveCanvasRect.height)
                         .position(x: effectiveCanvasRect.midX, y: effectiveCanvasRect.midY)
                         .allowsHitTesting(false)
 
-                    // Interactive portion drag & corner handles
-                    RoundedRectangle(cornerRadius: 4)
+                    // 4. Interactive portion drag border
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color.clear)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .stroke(
+                                    palette.energyMid.opacity(0.85),
+                                    style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                                )
                         )
                         .contentShape(Rectangle())
                         .frame(width: portionCanvasRect.width, height: portionCanvasRect.height)
@@ -643,9 +696,9 @@ struct AreaMappingView: View {
                     ForEach(CornerHandle.allCases, id: \.self) { handle in
                         let pt = cornerPoint(for: handle, in: portionCanvasRect)
                         Circle()
-                            .fill(Color.white)
-                            .overlay(Circle().stroke(Color.accentColor, lineWidth: 2))
-                            .frame(width: 11, height: 11)
+                            .fill(palette.surfaceElevated)
+                            .overlay(Circle().stroke(palette.energyMid, lineWidth: 2))
+                            .frame(width: 12, height: 12)
                             .position(pt)
                             .gesture(
                                 DragGesture(minimumDistance: 1)
@@ -695,36 +748,109 @@ struct AreaMappingView: View {
     // MARK: - Controls Footer
 
     private var controlsFooter: some View {
-        GroupBox {
-            VStack(spacing: 10) {
-                HStack(spacing: 16) {
-                    Toggle("Force Proportions (1:1)", isOn: Binding(
-                        get: { viewModel.config.mappingMode == .forceProportions },
-                        set: { viewModel.config.mappingMode = $0 ? .forceProportions : .fullArea }
-                    ))
-                    Toggle("Left-Handed 180°", isOn: $viewModel.config.isLeftHanded)
-                    Spacer()
+        let effectiveDeg = viewModel.config.effectiveOrientationDegrees
+        return MacStudioCard(title: "Geometry & Input Orientation") {
+            Button("Reset Defaults") {
+                viewModel.config = AreaMappingConfiguration()
+            }
+            .buttonStyle(MacChipButtonStyle())
+        } content: {
+            HStack(spacing: 12) {
+                aspectOptionCard(
+                    title: "Keep Aspect Ratio",
+                    subtitle: "Circles stay round; excess edges trim cleanly.",
+                    isOval: false,
+                    selected: viewModel.config.mappingMode == .forceProportions
+                ) {
+                    viewModel.config.mappingMode = .forceProportions
                 }
 
-                HStack {
-                    Text("Orientation")
-                        .font(.subheadline)
-                    Picker("Orientation", selection: $viewModel.config.rotation) {
-                        Text("0°").tag(TabletRotation.rotation0)
-                        Text("90°").tag(TabletRotation.rotation90)
-                        Text("180°").tag(TabletRotation.rotation180)
-                        Text("270°").tag(TabletRotation.rotation270)
-                    }
-                    .pickerStyle(.segmented)
-
-                    Spacer(minLength: 16)
-
-                    Button("Reset Defaults") {
-                        viewModel.config = AreaMappingConfiguration()
-                    }
+                aspectOptionCard(
+                    title: "Stretch to Fill",
+                    subtitle: "Uses full surface; may stretch circles if ratios differ.",
+                    isOval: true,
+                    selected: viewModel.config.mappingMode == .fullArea
+                ) {
+                    viewModel.config.mappingMode = .fullArea
                 }
             }
-            .padding(6)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("Input Orientation")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
+
+                    ForEach([
+                        (0, "0° Standard"),
+                        (90, "90°"),
+                        (180, "180° Left-Handed"),
+                        (270, "270°")
+                    ], id: \.0) { degrees, label in
+                        Button(label) {
+                            viewModel.config.isLeftHanded = false
+                            viewModel.config.rotation = TabletRotation(rawValue: degrees) ?? .rotation0
+                        }
+                        .buttonStyle(MacChipButtonStyle(isSelected: effectiveDeg == degrees))
+                    }
+                    Spacer()
+                }
+                Text("Rotates pen coordinates only; ExpressKeys rail side is configured in iPad Settings.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.inkMuted)
+            }
+        }
+    }
+
+    private func aspectOptionCard(
+        title: String,
+        subtitle: String,
+        isOval: Bool,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(palette.boundaryStrong, lineWidth: 1)
+                        .frame(width: 34, height: 24)
+                    Circle()
+                        .stroke(selected ? palette.energyMid : palette.inkSecondary, lineWidth: 1.5)
+                        .frame(width: 16, height: 16)
+                        .scaleEffect(x: isOval ? 1.35 : 1.0, y: isOval ? 0.78 : 1.0)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected ? palette.energyMid.opacity(palette.isDark ? 0.16 : 0.10) : palette.surfaceRaised)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(selected ? palette.energyMid : palette.boundary, lineWidth: selected ? 1.5 : 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mappedCornerLabels(degrees: Int) -> (String, String, String, String) {
+        switch degrees {
+        case 90: return ("BL", "TL", "BR", "TR")
+        case 180: return ("BR", "BL", "TR", "TL")
+        case 270: return ("TR", "BR", "TL", "BL")
+        default: return ("TL", "TR", "BL", "BR")
         }
     }
 
@@ -819,7 +945,6 @@ struct AreaMappingView: View {
             let quarterTurn = (rot == 90 || rot == 270)
             let targetScreenAspect = quarterTurn ? (1.0 / screenAspect) : screenAspect
             let tabletAspect = max(viewModel.config.tabletAspectRatio, 0.1)
-            // Desired normalized ratio: (width * tabletAspect) / height == targetScreenAspect
             let desiredNormRatio = targetScreenAspect / tabletAspect
             height = min(max(width / desiredNormRatio, minNorm), 1.0)
             if width / height != desiredNormRatio {
@@ -842,7 +967,38 @@ struct AreaMappingView: View {
     }
 }
 
+private struct CornerMarkersOverlay: View {
+    let labels: (String, String, String, String)
+    let color: Color
+
+    var body: some View {
+        VStack {
+            HStack {
+                marker(labels.0)
+                Spacer()
+                marker(labels.1)
+            }
+            Spacer()
+            HStack {
+                marker(labels.2)
+                Spacer()
+                marker(labels.3)
+            }
+        }
+        .padding(4)
+        .allowsHitTesting(false)
+    }
+
+    private func marker(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 8.5, weight: .bold).monospaced())
+            .foregroundStyle(color)
+    }
+}
+
 private struct DiagonalHatchView: View {
+    let color: Color
+
     var body: some View {
         Canvas { context, size in
             let step: CGFloat = 10
@@ -853,7 +1009,7 @@ private struct DiagonalHatchView: View {
                 path.addLine(to: CGPoint(x: x + size.height, y: size.height))
                 x += step
             }
-            context.stroke(path, with: .color(.secondary.opacity(0.6)), lineWidth: 1)
+            context.stroke(path, with: .color(color), lineWidth: 1)
         }
     }
 }

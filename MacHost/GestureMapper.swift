@@ -63,15 +63,19 @@ final class GestureMapper: @unchecked Sendable {
     static let shared = GestureMapper()
 
     private static let storageKey = "vpad.gestureActions"
+    private static let namesStorageKey = "vpad.gestureActionNames"
     private static let log = Logger(subsystem: "com.tactor.MacHost", category: "gesture")
 
     private let lock = NSLock()
     private let defaults: UserDefaults
     private var actions: [UInt16: GestureAction]
+    private var actionNames: [UInt16: String]
+    private var revision: Int = 1
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.actions = Self.load(defaults: defaults)
+        self.actionNames = Self.loadNames(defaults: defaults)
     }
 
     // MARK: - Store
@@ -88,20 +92,97 @@ final class GestureMapper: @unchecked Sendable {
         return actions
     }
 
-    @discardableResult
-    func replaceAll(_ newActions: [UInt16: GestureAction]) -> Bool {
+    func name(for id: UInt16) -> String {
         lock.lock()
         defer { lock.unlock() }
+        return resolvedNameLocked(for: id)
+    }
+
+    func allNames() -> [UInt16: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        var resolved: [UInt16: String] = [:]
+        for id in actions.keys {
+            resolved[id] = resolvedNameLocked(for: id)
+        }
+        return resolved
+    }
+
+    @discardableResult
+    func replaceAll(_ newActions: [UInt16: GestureAction], names: [UInt16: String]? = nil) -> Bool {
+        lock.lock()
         actions = newActions
-        return saveLocked()
+        if let names {
+            var cleaned: [UInt16: String] = [:]
+            for (id, name) in names where newActions[id] != nil {
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    cleaned[id] = trimmed
+                }
+            }
+            actionNames = cleaned
+        } else {
+            actionNames = actionNames.filter { newActions[$0.key] != nil }
+        }
+        revision &+= 1
+        let saved = saveLocked()
+        lock.unlock()
+        if saved && self === Self.shared {
+            TCPServer.shared.broadcastGestureCatalog()
+        }
+        return saved
     }
 
     @discardableResult
     func resetToDefaults() -> Bool {
         lock.lock()
-        defer { lock.unlock() }
         actions = Self.makeDefaults()
-        return saveLocked()
+        actionNames = Self.defaultNames()
+        revision &+= 1
+        let saved = saveLocked()
+        lock.unlock()
+        if saved && self === Self.shared {
+            TCPServer.shared.broadcastGestureCatalog()
+        }
+        return saved
+    }
+
+    func catalogPayload() -> GestureCatalogPayload {
+        lock.lock()
+        let entries = actions.keys.sorted().compactMap { id -> GestureCatalogEntry? in
+            guard let action = actions[id] else { return nil }
+            let kind: String
+            switch action {
+            case .keyMacro: kind = "keyMacro"
+            case .runScript: kind = "runScript"
+            }
+            return GestureCatalogEntry(
+                id: String(id),
+                name: resolvedNameLocked(for: id),
+                summary: Self.describeAction(action),
+                kind: kind
+            )
+        }
+        let rev = revision
+        lock.unlock()
+        return GestureCatalogPayload(
+            revision: rev,
+            updatedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            actions: entries
+        )
+    }
+
+    private func resolvedNameLocked(for id: UInt16) -> String {
+        if let custom = actionNames[id]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        if let builtin = Self.defaultNames()[id] {
+            return builtin
+        }
+        if let action = actions[id] {
+            return Self.describeAction(action)
+        }
+        return "Gesture \(id)"
     }
 
     // MARK: - Execution
@@ -119,14 +200,30 @@ final class GestureMapper: @unchecked Sendable {
     }
 
     func describe(_ action: GestureAction) -> String {
+        Self.describeAction(action)
+    }
+
+    static func describeAction(_ action: GestureAction) -> String {
         switch action {
         case .keyMacro(let strokes):
             guard !strokes.isEmpty else { return "Key macro (empty)" }
-            return strokes.map(Self.describeStroke).joined(separator: " → ")
+            return strokes.map(describeStroke).joined(separator: " → ")
         case .runScript(let path, let arguments):
+            let scriptName = URL(fileURLWithPath: path).lastPathComponent
+            if scriptName == "open", arguments.count == 2, arguments[0] == "-a" {
+                return "Open \(arguments[1])"
+            }
             let suffix = arguments.isEmpty ? "" : " " + arguments.joined(separator: " ")
-            return "Script: \(path)\(suffix)"
+            return "\(scriptName)\(suffix)"
         }
+    }
+
+    static func defaultNames() -> [UInt16: String] {
+        [
+            VPadConstants.defaultGestureCommandTab: "Switch App",
+            VPadConstants.defaultGestureDarkMode: "Toggle Dark Mode",
+            VPadConstants.defaultGestureTerminal: "Open Terminal"
+        ]
     }
 
     // MARK: - Defaults
@@ -171,6 +268,24 @@ final class GestureMapper: @unchecked Sendable {
         }
     }
 
+    private static func loadNames(defaults: UserDefaults) -> [UInt16: String] {
+        guard let data = defaults.data(forKey: namesStorageKey) else {
+            return defaultNames()
+        }
+        do {
+            let decoded = try JSONDecoder().decode([String: String].self, from: data)
+            var result: [UInt16: String] = [:]
+            for (key, value) in decoded {
+                if let id = UInt16(key), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    result[id] = value
+                }
+            }
+            return result.isEmpty ? defaultNames() : result
+        } catch {
+            return defaultNames()
+        }
+    }
+
     private func saveLocked() -> Bool {
         do {
             let encoded: [String: GestureAction] = Dictionary(
@@ -178,6 +293,12 @@ final class GestureMapper: @unchecked Sendable {
             )
             let data = try JSONEncoder().encode(encoded)
             defaults.set(data, forKey: Self.storageKey)
+
+            let encodedNames: [String: String] = Dictionary(
+                uniqueKeysWithValues: actionNames.map { (String($0.key), $0.value) }
+            )
+            let namesData = try JSONEncoder().encode(encodedNames)
+            defaults.set(namesData, forKey: Self.namesStorageKey)
             return true
         } catch {
             Self.log.error("failed to encode gesture map: \(error.localizedDescription, privacy: .public)")
@@ -229,13 +350,92 @@ final class GestureMapper: @unchecked Sendable {
         }
     }
 
-    private static func describeStroke(_ stroke: KeyStroke) -> String {
+    static func describeStroke(_ stroke: KeyStroke) -> String {
         var prefix = ""
-        if stroke.modifiers & ModifierMask.command.rawValue != 0 { prefix += "⌘" }
-        if stroke.modifiers & ModifierMask.shift.rawValue != 0 { prefix += "⇧" }
-        if stroke.modifiers & ModifierMask.option.rawValue != 0 { prefix += "⌥" }
         if stroke.modifiers & ModifierMask.control.rawValue != 0 { prefix += "⌃" }
+        if stroke.modifiers & ModifierMask.option.rawValue != 0 { prefix += "⌥" }
+        if stroke.modifiers & ModifierMask.shift.rawValue != 0 { prefix += "⇧" }
+        if stroke.modifiers & ModifierMask.command.rawValue != 0 { prefix += "⌘" }
         if stroke.modifiers & ModifierMask.space.rawValue != 0 { prefix += "Space+" }
-        return "\(prefix)key \(stroke.keyCode)"
+        return "\(prefix)\(keyName(for: stroke.keyCode))"
+    }
+
+    static func keyName(for keyCode: UInt16) -> String {
+        switch keyCode {
+        case 0: return "A"
+        case 1: return "S"
+        case 2: return "D"
+        case 3: return "F"
+        case 4: return "H"
+        case 5: return "G"
+        case 6: return "Z"
+        case 7: return "X"
+        case 8: return "C"
+        case 9: return "V"
+        case 11: return "B"
+        case 12: return "Q"
+        case 13: return "W"
+        case 14: return "E"
+        case 15: return "R"
+        case 16: return "Y"
+        case 17: return "T"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 22: return "6"
+        case 23: return "5"
+        case 24: return "="
+        case 25: return "9"
+        case 26: return "7"
+        case 27: return "-"
+        case 28: return "8"
+        case 29: return "0"
+        case 30: return "]"
+        case 31: return "O"
+        case 32: return "U"
+        case 33: return "["
+        case 34: return "I"
+        case 35: return "P"
+        case 36: return "Return"
+        case 37: return "L"
+        case 38: return "J"
+        case 39: return "'"
+        case 40: return "K"
+        case 41: return ";"
+        case 42: return "\\"
+        case 43: return ","
+        case 44: return "/"
+        case 45: return "N"
+        case 46: return "M"
+        case 47: return "."
+        case 48: return "Tab"
+        case 49: return "Space"
+        case 50: return "`"
+        case 51: return "Delete"
+        case 53: return "Esc"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 99: return "F3"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 103: return "F11"
+        case 109: return "F10"
+        case 111: return "F12"
+        case 115: return "Home"
+        case 116: return "Page Up"
+        case 117: return "Forward Delete"
+        case 118: return "F4"
+        case 119: return "End"
+        case 120: return "F2"
+        case 121: return "Page Down"
+        case 122: return "F1"
+        case 123: return "←"
+        case 124: return "→"
+        case 125: return "↓"
+        case 126: return "↑"
+        default: return "Key \(keyCode)"
+        }
     }
 }

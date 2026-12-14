@@ -59,6 +59,7 @@ final class HostStatus: ObservableObject {
     @Published var isUDPListening = false
     @Published var connectionState: VPadConnectionState = .disconnected
     @Published var peerDescription: String?
+    @Published var activeRouteLabel: String?
     @Published var receivedPackets: UInt64 = 0
     @Published var droppedPackets: UInt64 = 0
     @Published var lastUDPCounter: UInt64?
@@ -66,6 +67,7 @@ final class HostStatus: ObservableObject {
     @Published var lastUploadStatus: FileStatus?
     @Published var lastError: String?
     @Published var pairedDevices: [PairedDevice] = []
+    private var lastAppliedGeneration: UInt64 = 0
 
     var isConnected: Bool {
         connectionState == .active
@@ -85,22 +87,33 @@ final class HostStatus: ObservableObject {
         lastUDPCounter = stats.lastUDPCounter
     }
 
-    func setConnectionState(_ state: VPadConnectionState, peer: String? = nil) {
+    func setConnectionState(
+        _ state: VPadConnectionState,
+        peer: String? = nil,
+        route: String? = nil,
+        generation: UInt64? = nil
+    ) {
+        if let generation {
+            guard generation >= lastAppliedGeneration else { return }
+            lastAppliedGeneration = generation
+        }
         connectionState = state
         if state == .active {
             peerDescription = peer
+            activeRouteLabel = route
             lastError = nil
         } else if state == .disconnected {
             peerDescription = nil
+            activeRouteLabel = nil
         }
     }
 
-    func markConnected(peer: String?) {
-        setConnectionState(.active, peer: peer)
+    func markConnected(peer: String?, route: String? = nil, generation: UInt64? = nil) {
+        setConnectionState(.active, peer: peer, route: route, generation: generation)
     }
 
-    func markDisconnected() {
-        setConnectionState(.disconnected)
+    func markDisconnected(generation: UInt64? = nil) {
+        setConnectionState(.disconnected, generation: generation)
     }
 
     func recordUpload(name: String, status: FileStatus) {
@@ -143,17 +156,17 @@ struct MacHostApp: App {
         Window("Gesture Map", id: GestureMapView.windowID) {
             GestureMapView()
         }
-        .defaultSize(width: 720, height: 520)
+        .defaultSize(width: 760, height: 540)
 
         Window("Pair iPad", id: "pairing") {
             PairingView()
         }
-        .defaultSize(width: 400, height: 600)
+        .defaultSize(width: 440, height: 640)
 
         Window("Tablet Mapping", id: AreaMappingView.windowID) {
             AreaMappingView()
         }
-        .defaultSize(width: 680, height: 740)
+        .defaultSize(width: 700, height: 760)
     }
 }
 
@@ -193,11 +206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class ActiveAppObserver {
     static let shared = ActiveAppObserver()
-    private var observer: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     func start() {
-        guard observer == nil else { return }
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
+        guard observers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let activateObserver = center.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
@@ -205,14 +219,36 @@ final class ActiveAppObserver {
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundleID = app.bundleIdentifier else { return }
             TCPServer.shared.broadcastActiveApplication(bundleID)
+            Task { @MainActor in
+                TCPServer.shared.broadcastRunningApps()
+            }
         }
+        let launchObserver = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                TCPServer.shared.broadcastRunningApps()
+            }
+        }
+        let terminateObserver = center.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                TCPServer.shared.broadcastRunningApps()
+            }
+        }
+        observers = [activateObserver, launchObserver, terminateObserver]
     }
 
     func stop() {
-        if let observer {
+        for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
-            self.observer = nil
         }
+        observers.removeAll()
     }
 }
 
@@ -221,6 +257,7 @@ final class ActiveAppObserver {
 private struct MenuBarLabel: View {
     @ObservedObject var status: HostStatus
     @ObservedObject var accessibility: AccessibilityManager
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Image(systemName: "ipad.and.iphone")
@@ -229,11 +266,12 @@ private struct MenuBarLabel: View {
     }
 
     private var indicatorColor: Color {
-        guard accessibility.isTrusted else { return .red }
+        let palette = MacPalette.resolved(for: colorScheme)
+        guard accessibility.isTrusted else { return palette.statusDanger }
         switch status.connectionState {
-        case .active: return .green
-        case .handshaking: return .blue
-        case .connecting, .reconnecting: return .orange
+        case .active: return palette.statusSuccess
+        case .handshaking: return palette.energyTip
+        case .connecting, .reconnecting: return palette.energyMid
         case .disconnected: return .secondary
         }
     }
@@ -243,15 +281,32 @@ private struct HostMenuView: View {
     @ObservedObject var status: HostStatus
     @ObservedObject var accessibility: AccessibilityManager
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
 
     private var indicatorColor: Color {
-        guard accessibility.isTrusted else { return .red }
+        let palette = MacPalette.resolved(for: colorScheme)
+        guard accessibility.isTrusted else { return palette.statusDanger }
         switch status.connectionState {
-        case .active: return .green
-        case .handshaking: return .blue
-        case .connecting, .reconnecting: return .orange
+        case .active: return palette.statusSuccess
+        case .handshaking: return palette.energyTip
+        case .connecting, .reconnecting: return palette.energyMid
         case .disconnected: return .secondary
         }
+    }
+
+    private var primaryStatusLine: String {
+        if let peer = status.peerDescription, status.isConnected {
+            if accessibility.isTrusted {
+                let routeSuffix = status.activeRouteLabel.map { " · \($0)" } ?? ""
+                return "\(peer) · Ready\(routeSuffix)"
+            } else {
+                return "Connected to \(peer) — Accessibility required"
+            }
+        }
+        if !accessibility.isTrusted {
+            return "Accessibility required before connecting"
+        }
+        return status.connectionState == .disconnected ? "Waiting for iPad" : status.connectionState.title
     }
 
     var body: some View {
@@ -259,96 +314,27 @@ private struct HostMenuView: View {
             Circle()
                 .fill(indicatorColor)
                 .frame(width: 8, height: 8)
-            Text(status.connectionState.title)
+            Text(primaryStatusLine)
                 .font(.headline)
-            if let peer = status.peerDescription {
-                Text("(\(peer))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
         }
-
-        if status.isConnected {
-            Text("Packets: \(status.receivedPackets) · Dropped: \(status.droppedPackets)")
-                .font(.caption)
-            if let nonce = status.lastUDPCounter {
-                Text("Last UDP nonce: \(nonce)")
-                    .font(.caption)
-            }
-        }
-
-        Text("TCP \(status.isTCPListening ? "listening :8889" : "offline") · UDP \(status.isUDPListening ? "listening :8888" : "offline")")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-
-        let addresses = localIPv4Addresses()
-        if !addresses.isEmpty {
-            Text("Cable / direct IP")
-                .font(.caption)
-                .fontWeight(.semibold)
-            ForEach(addresses) { entry in
-                Button("Copy \(entry.address) · \(entry.interface)") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(entry.address, forType: .string)
-                }
-                .font(.caption)
-            }
-        }
-
-        Divider()
 
         if accessibility.isTrusted {
-            Label("Accessibility granted", systemImage: "checkmark.circle")
+            Label("Accessibility: Allowed", systemImage: "checkmark.circle")
                 .font(.caption)
-        } else {
-            Label("Accessibility permission required", systemImage: "exclamationmark.triangle")
-                .font(.caption)
+        } else if !accessibility.hasPrompted {
             Button("Request Accessibility Access") {
                 accessibility.requestAccess()
             }
+        } else {
             Button("Open Accessibility Settings") {
                 accessibility.openSettings()
             }
         }
 
-        if let upload = status.lastUploadName {
-            Text("Last upload: \(upload) (\(status.lastUploadStatus?.displayName ?? "unknown"))")
-                .font(.caption)
-        }
-
-        if let error = status.lastError {
-            Text("Error: \(error)")
-                .font(.caption)
-                .foregroundStyle(.red)
-        }
-
-        Text(appVersionText())
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-
-        if !status.pairedDevices.isEmpty {
-            Divider()
-            Text("Paired Devices")
-                .font(.caption)
-                .fontWeight(.semibold)
-            ForEach(status.pairedDevices) { device in
-                HStack {
-                    Text(device.name)
-                        .font(.caption)
-                    Spacer()
-                    Button("Forget") {
-                        PersistentDeviceAllowlistStore.shared.forget(identity: device.identityPublicKey)
-                        status.refreshPairedDevices()
-                    }
-                    .font(.caption2)
-                }
-            }
-        }
-
         Divider()
 
-        Button("Gesture Map…") {
-            openWindow(id: GestureMapView.windowID)
+        Button("Pair iPad…") {
+            openWindow(id: "pairing")
             NSApp.activate(ignoringOtherApps: true)
         }
 
@@ -357,10 +343,59 @@ private struct HostMenuView: View {
             NSApp.activate(ignoringOtherApps: true)
         }
 
-        Button("Pair iPad…") {
-            openWindow(id: "pairing")
+        Button("Gesture Map…") {
+            openWindow(id: GestureMapView.windowID)
             NSApp.activate(ignoringOtherApps: true)
         }
+
+        if !status.pairedDevices.isEmpty {
+            Menu("Paired Devices (\(status.pairedDevices.count))") {
+                ForEach(status.pairedDevices) { device in
+                    Menu(device.name) {
+                        Button("Forget \(device.name)", role: .destructive) {
+                            PersistentDeviceAllowlistStore.shared.forget(identity: device.identityPublicKey)
+                            TCPServer.shared.disconnectIfPeerMatches(identityPublicKey: device.identityPublicKey)
+                            status.refreshPairedDevices()
+                        }
+                    }
+                }
+            }
+        }
+
+        Divider()
+
+        Menu("Diagnostics") {
+            Text("TCP \(status.isTCPListening ? "listening :8889" : "offline") · UDP \(status.isUDPListening ? "listening :8888" : "offline")")
+            if status.isConnected {
+                Text("Packets: \(status.receivedPackets) · Dropped: \(status.droppedPackets)")
+                if let nonce = status.lastUDPCounter {
+                    Text("Last UDP nonce: \(nonce)")
+                }
+            }
+            if let upload = status.lastUploadName {
+                Text("Last upload: \(upload) (\(status.lastUploadStatus?.displayName ?? "unknown"))")
+            }
+            if let error = status.lastError {
+                Text("Error: \(error)")
+            }
+
+            let addresses = localIPv4Addresses()
+            if !addresses.isEmpty {
+                Divider()
+                Text("Network & Cable IPs")
+                ForEach(addresses) { entry in
+                    Button("Copy \(entry.address) · \(entry.interface)") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.address, forType: .string)
+                    }
+                }
+            }
+
+            Divider()
+            Text(appVersionText())
+        }
+
+        Divider()
 
         Button("Quit Tactor") {
             NSApp.terminate(nil)

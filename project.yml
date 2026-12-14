@@ -67,6 +67,12 @@ targets:
     platform: macOS
     sources:
       - path: MacHostTests
+      - path: iPadClient/TransportMode.swift
+      - path: iPadClient/PairingProfile.swift
+      - path: iPadClient/PairingTransaction.swift
+      - path: iPadClient/SessionPresentationState.swift
+      - path: iPadClient/AreaMappingDraftController.swift
+      - path: iPadClient/ExpressKeysLayoutResolver.swift
     dependencies:
       - target: MacHost
       - package: VPadProtocol

@@ -189,4 +189,39 @@ final class VPadFramesTests: XCTestCase {
         XCTAssertEqual(legacyDecoded.mappingRevision, 0)
         XCTAssertTrue(legacyDecoded.isAccessibilityTrusted)
     }
+
+    func testGestureCatalogAndRunningAppsFrameRoundTrip() throws {
+        let catalog = GestureCatalogPayload(
+            revision: 7,
+            updatedAtEpochMs: 1_797_167_819_000,
+            actions: [
+                GestureCatalogEntry(id: "1", name: "Switch App", summary: "⌘Tab", kind: "keyMacro"),
+                GestureCatalogEntry(id: "2", name: "Toggle Dark Mode", summary: "osascript", kind: "runScript")
+            ]
+        )
+        let catalogData = try JSONEncoder().encode(catalog)
+        let catalogFrame = VPadFrameCodec.encode(type: .gestureCatalog, body: catalogData)
+
+        let apps = RunningAppsPayload(
+            frontmostBundleIdentifier: "com.adobe.Photoshop",
+            apps: [
+                MacAppDescriptor(bundleIdentifier: "com.adobe.Photoshop", name: "Adobe Photoshop", isActive: true),
+                MacAppDescriptor(bundleIdentifier: "com.apple.Finder", name: "Finder", isActive: false)
+            ]
+        )
+        let appsData = try JSONEncoder().encode(apps)
+        let appsFrame = VPadFrameCodec.encode(type: .runningApps, body: appsData)
+
+        var decoder = VPadFrameDecoder()
+        let payloads = try decoder.append(catalogFrame + appsFrame)
+        XCTAssertEqual(payloads.count, 2)
+
+        let parsedCatalog = try VPadFrameCodec.parse(payload: payloads[0])
+        XCTAssertEqual(parsedCatalog.type, .gestureCatalog)
+        XCTAssertEqual(try JSONDecoder().decode(GestureCatalogPayload.self, from: parsedCatalog.body), catalog)
+
+        let parsedApps = try VPadFrameCodec.parse(payload: payloads[1])
+        XCTAssertEqual(parsedApps.type, .runningApps)
+        XCTAssertEqual(try JSONDecoder().decode(RunningAppsPayload.self, from: parsedApps.body), apps)
+    }
 }

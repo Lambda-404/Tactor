@@ -324,12 +324,16 @@ final class GestureEngine: ObservableObject {
         )
     ]
 
+    static func readableSequence(for tokens: [String]) -> String {
+        tokens.map { GestureToken(rawValue: $0)?.title ?? $0 }.joined(separator: " → ")
+    }
+
     var patternBindings: [Binding] {
         patterns.map { pattern in
             Binding(
                 id: pattern.id,
-                title: "Pattern \(pattern.id)",
-                detail: pattern.tokens.joined(separator: " → ")
+                title: "Action #\(pattern.id)",
+                detail: Self.readableSequence(for: pattern.tokens)
             )
         }
     }
@@ -604,8 +608,21 @@ final class GestureEngine: ObservableObject {
         }
     }
 
-    func upsertPattern(_ pattern: GesturePattern) {
+    func conflictingPatterns(for candidateTokens: [String], excludingID: UInt16?) -> [GesturePattern] {
+        guard !candidateTokens.isEmpty else { return [] }
+        return patterns.filter { other in
+            if let excludingID, other.id == excludingID { return false }
+            guard !other.tokens.isEmpty else { return false }
+            let count = min(other.tokens.count, candidateTokens.count)
+            return Array(other.tokens.prefix(count)) == Array(candidateTokens.prefix(count))
+        }
+    }
+
+    func upsertPattern(_ pattern: GesturePattern, replacingID originalID: UInt16? = nil) {
         var next = patterns
+        if let originalID, originalID != pattern.id {
+            next.removeAll { $0.id == originalID }
+        }
         if let idx = next.firstIndex(where: { $0.id == pattern.id }) {
             next[idx] = pattern
         } else {

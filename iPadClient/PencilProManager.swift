@@ -36,15 +36,20 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
             }
         }
     }
-    /// Non-destructive per-app gesture binding override (in-memory only).
-    @Published var profileGestureBindingsOverride: PencilGestureBindings?
+    /// Non-destructive per-app gesture binding overrides (in-memory only).
+    @Published var profileSqueezeOverride: Action?
+    @Published var profileDoubleTapOverride: Action?
 
     var effectiveGestureBindings: PencilGestureBindings {
-        profileGestureBindingsOverride ?? gestureBindings
+        PencilGestureBindings(
+            squeezeAction: profileSqueezeOverride ?? gestureBindings.squeezeAction,
+            doubleTapAction: profileDoubleTapOverride ?? gestureBindings.doubleTapAction
+        )
     }
     @Published var radialMenuCenter: CGPoint?
     @Published private(set) var lastEventMessage: String?
 
+    var isRemoteInputAllowed: (() -> Bool)?
     private weak var canvas: HybridCanvasView?
     private var interaction: UIPencilInteraction?
     private var feedback: UICanvasFeedbackGenerator?
@@ -91,6 +96,7 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         NSLog("VPAD_PENCIL tap")
+        guard isRemoteInputAllowed?() ?? true else { return }
         let location = tap.hoverPose?.location ?? .zero
         feedback?.pathCompleted(at: location)
 
@@ -112,6 +118,7 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
             UIPencilInteraction.preferredSqueezeAction.rawValue
         )
         guard squeeze.phase == .began else { return }
+        guard isRemoteInputAllowed?() ?? true else { return }
         let poseLocation = squeeze.hoverPose?.location
         let location = poseLocation ?? canvas?.centerPoint ?? .zero
         feedback?.alignmentOccurred(at: location)
@@ -131,7 +138,8 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
                 modifiers: ModifierState.shared.snapshot()
             ))
         case .radialPalette:
-            showEvent("Squeeze → Radial palette")
+            cancelActiveCanvasInputs()
+            showEvent("Squeeze → Tool dial")
             radialMenuCenter = location
         case .customAction:
             let action = effectiveGestureBindings.squeezeAction
@@ -164,6 +172,8 @@ final class PencilProManager: NSObject, ObservableObject, UIPencilInteractionDel
                 UDPClient.shared.send(VPadPacket.stylusDoubleTap(modifiers: ModifierState.shared.snapshot()))
             } else if tool.lowercased() == "brush" {
                 UDPClient.shared.send(VPadPacket.keyShortcut(keyCode: 11, modifiers: 0))
+            } else if tool.lowercased() == "eyedropper" {
+                UDPClient.shared.send(VPadPacket.keyShortcut(keyCode: 34, modifiers: 0))
             }
         }
     }

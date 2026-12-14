@@ -87,4 +87,32 @@ final class ProfileTests: XCTestCase {
             .key(KeyCombo(keyCode: 6, modifiers: ModifierMask.command.rawValue))
         )
     }
+
+    func testProfileOverrideFlagsAndLegacyDecode() throws {
+        XCTAssertEqual(Profile.default.effectiveOverrides, .inheritAll)
+        XCTAssertEqual(Profile.photoshop.effectiveOverrides, .overrideAll)
+
+        let fresh = Profile(
+            bundleIdentifier: "com.example.Fresh",
+            name: "Fresh",
+            overrides: .inheritAll
+        )
+        XCTAssertEqual(fresh.effectiveOverrides, .inheritAll)
+
+        let encoded = try JSONEncoder().encode(fresh)
+        let decoded = try JSONDecoder().decode(Profile.self, from: encoded)
+        XCTAssertEqual(decoded.overrides, .inheritAll)
+        XCTAssertEqual(decoded.effectiveOverrides, .inheritAll)
+
+        // Strip "overrides" key from encoded JSON to simulate legacy data on disk
+        let legacySource = Profile(bundleIdentifier: "com.legacy.App", name: "Legacy")
+        let legacyRaw = try JSONEncoder().encode(legacySource)
+        var jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: legacyRaw) as? [String: Any])
+        jsonObject.removeValue(forKey: "overrides")
+        let strippedData = try JSONSerialization.data(withJSONObject: jsonObject)
+
+        let legacyProfile = try JSONDecoder().decode(Profile.self, from: strippedData)
+        XCTAssertNil(legacyProfile.overrides)
+        XCTAssertEqual(legacyProfile.effectiveOverrides, .overrideAll)
+    }
 }

@@ -13,7 +13,8 @@ final class TCPFileClient: @unchecked Sendable {
     enum Event: Sendable {
         case connecting
         case handshaking
-        case connected(peer: String)
+        case connected(peer: String, hostIdentityPublicKey: Data?)
+        case activeRoute(ActiveTransportRoute)
         case resolvedTarget(serviceName: String?, remoteHost: String?)
         case reconnecting(reason: String)
         case remoteAddress(String)
@@ -23,8 +24,11 @@ final class TCPFileClient: @unchecked Sendable {
         case stats(dropped: UInt64, lastNonce: UInt64)
         case fileProgress(name: String, progress: Double)
         case fileStatus(name: String, status: FileStatus)
+        case fileError(name: String?, message: String)
         case activeApplication(bundleID: String)
         case displayMetrics(DisplayMetricsPayload)
+        case gestureCatalog(GestureCatalogPayload)
+        case runningApps(RunningAppsPayload)
         case error(String)
     }
 
@@ -42,7 +46,7 @@ final class TCPFileClient: @unchecked Sendable {
     private let eventLock = NSLock()
     private let uploadLock = NSLock()
 
-    private var eventHandler: (@Sendable (Event) -> Void)?
+    private var eventHandler: (@Sendable (UInt64, Event) -> Void)?
 
     private var browser: NWBrowser?
     private var usbListener: NWListener?
@@ -50,11 +54,15 @@ final class TCPFileClient: @unchecked Sendable {
     private var decoder = VPadFrameDecoder()
     private var privateKey: Curve25519.KeyAgreement.PrivateKey?
     private var handshakeState: ClientHandshakeState?
+    private var authenticatedHostIdentityPublicKey: Data?
     private var session: SessionCrypto?
     private var state: State = .idle
     private var transportMode: TransportMode = .automatic
     private var manualHost = ""
+    private var attemptID: UInt64 = 0
+    private var candidateProfile: PairedProfile?
     private var isStarted = false
+    private var isReconnectingSession = false
     private var browserGeneration = 0
     private var peerDescription: String?
     private var connectedServiceName: String?
@@ -71,7 +79,7 @@ final class TCPFileClient: @unchecked Sendable {
 
     // MARK: - Public API
 
-    func setEventHandler(_ handler: (@Sendable (Event) -> Void)?) {
+    func setEventHandler(_ handler: (@Sendable (UInt64, Event) -> Void)?) {
         eventLock.lock()
         eventHandler = handler
         eventLock.unlock()
@@ -81,21 +89,30 @@ final class TCPFileClient: @unchecked Sendable {
         start(mode: .automatic, host: "")
     }
 
-    func start(mode: TransportMode, host: String) {
+    func start(
+        mode: TransportMode,
+        host: String,
+        attemptID: UInt64 = 0,
+        candidateProfile: PairedProfile? = nil
+    ) {
         queue.async { [weak self] in
             guard let self else { return }
             self.transportMode = mode
             self.manualHost = host
+            self.attemptID = attemptID
+            self.candidateProfile = candidateProfile
             self.startLocked()
         }
     }
 
     /// Raw USB-C mode: usbmuxd on the Mac connects to this listener on port 8890.
-    func startUSB() {
+    func startUSB(attemptID: UInt64 = 0, candidateProfile: PairedProfile? = nil) {
         queue.async { [weak self] in
             guard let self else { return }
             self.transportMode = .usb
             self.manualHost = ""
+            self.attemptID = attemptID
+            self.candidateProfile = candidateProfile
             self.startLocked()
         }
     }
@@ -104,6 +121,8 @@ final class TCPFileClient: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             self.isStarted = false
+            self.isReconnectingSession = false
+            self.candidateProfile = nil
             self.usbListener?.cancel()
             self.usbListener = nil
             self.closeLocked(reason: "stopped", reconnect: false)
@@ -119,13 +138,14 @@ final class TCPFileClient: @unchecked Sendable {
     }
 
     func uploadFile(at url: URL) {
+        let name = url.lastPathComponent
         queue.async { [weak self] in
             guard let self, self.state == .ready else {
-                self?.emit(.error("Cannot upload: Mac is not connected"))
+                self?.emit(.fileError(name: name, message: "Mac is not connected."))
                 return
             }
             guard self.beginUpload() else {
-                self.emit(.error("Another file upload is already running"))
+                self.emit(.fileError(name: name, message: "Another file upload is already in progress."))
                 return
             }
             self.fileQueue.async { [weak self] in
@@ -139,6 +159,7 @@ final class TCPFileClient: @unchecked Sendable {
     private func startLocked() {
         guard !isStarted else { return }
         isStarted = true
+        isReconnectingSession = false
         state = .browsing
         emit(.connecting)
         switch transportMode {
@@ -300,6 +321,7 @@ final class TCPFileClient: @unchecked Sendable {
         decoder.reset()
         privateKey = CryptoManager.shared.generateKeyPair()
         handshakeState = nil
+        authenticatedHostIdentityPublicKey = nil
         session = nil
         uploadLock.lock()
         uploadStatus = nil
@@ -350,7 +372,7 @@ final class TCPFileClient: @unchecked Sendable {
         }
     }
 
-    private func currentProfile() -> PairedProfile? {
+    private func currentStoredProfile() -> PairedProfile? {
         if Thread.isMainThread {
             return MainActor.assumeIsolated { PairingProfileStore.shared.profile }
         } else {
@@ -358,9 +380,13 @@ final class TCPFileClient: @unchecked Sendable {
         }
     }
 
+    private func currentHandshakeProfileLocked() -> PairedProfile? {
+        candidateProfile ?? currentStoredProfile()
+    }
+
     private func sendHelloLocked() {
         let clientIdentity = ClientIdentity.current()
-        let profile = currentProfile()
+        let profile = currentHandshakeProfileLocked()
         let pairingToken = profile?.pairingToken
         let deviceName = currentDeviceName()
 
@@ -417,6 +443,7 @@ final class TCPFileClient: @unchecked Sendable {
                 return
             }
             state = .ready
+            isReconnectingSession = false
             handshakeWorkItem?.cancel()
             handshakeWorkItem = nil
             UDPClient.shared.setSession(session)
@@ -424,7 +451,18 @@ final class TCPFileClient: @unchecked Sendable {
             Task {
                 await ClientSessionState.shared.arm(session: session, peer: peer)
             }
-            emit(.connected(peer: peer))
+            var resolvedHost: String?
+            if let endpoint = self.connection?.currentPath?.remoteEndpoint,
+               case let .hostPort(host, _) = endpoint {
+                resolvedHost = "\(host)"
+            }
+            let actualRoute = Self.resolveActiveRoute(
+                transportMode: transportMode,
+                remoteHost: resolvedHost,
+                path: self.connection?.currentPath
+            )
+            emit(.activeRoute(actualRoute))
+            emit(.connected(peer: peer, hostIdentityPublicKey: authenticatedHostIdentityPublicKey))
             if transportMode == .usb {
                 UDPClient.shared.setUSBSender { [weak self] packet in
                     self?.sendInputOverUSB(packet)
@@ -432,12 +470,8 @@ final class TCPFileClient: @unchecked Sendable {
             } else {
                 UDPClient.shared.setUSBSender(nil)
             }
-            var resolvedHost: String?
-            if let endpoint = self.connection?.currentPath?.remoteEndpoint,
-               case let .hostPort(host, _) = endpoint {
-                let hostStr = "\(host)"
-                resolvedHost = hostStr
-                emit(.remoteAddress(hostStr))
+            if let resolvedHost {
+                emit(.remoteAddress(resolvedHost))
             }
             emit(.resolvedTarget(serviceName: connectedServiceName, remoteHost: resolvedHost))
             startPingTimerLocked()
@@ -446,21 +480,21 @@ final class TCPFileClient: @unchecked Sendable {
             let code = frame.body.first.flatMap(ProtocolErrorCode.init(rawValue:))
             switch code {
             case .hostBusy:
-                let msg = "该 Mac 正在被另一台 iPad 使用"
+                let msg = "This Mac is connected to another iPad."
                 emit(.handshakeError(code: .hostBusy, message: msg))
-                closeLocked(reason: msg, reconnect: true, reconnectDelay: 4)
+                closeLocked(reason: msg, reconnect: candidateProfile == nil, reconnectDelay: 4)
             case .pairingRequired:
-                let msg = "配对已失效或未配对，请重新扫描 Mac 端二维码"
+                let msg = "Pairing is missing or expired. Scan the pairing code on your Mac."
                 emit(.handshakeError(code: .pairingRequired, message: msg))
                 closeLocked(reason: msg, reconnect: false)
             case .unsupportedVersion:
-                let msg = "协议版本不兼容，请更新两端应用"
+                let msg = "Tactor on this iPad and your Mac are using different versions. Update both apps."
                 emit(.handshakeError(code: .unsupportedVersion, message: msg))
                 closeLocked(reason: msg, reconnect: false)
             default:
-                let msg = "Mac 拒绝了连接握手"
+                let msg = "Mac rejected the connection handshake."
                 emit(.handshakeError(code: code, message: msg))
-                closeLocked(reason: msg, reconnect: true)
+                closeLocked(reason: msg, reconnect: candidateProfile == nil)
             }
         default:
             closeLocked(reason: "unexpected handshake frame", reconnect: true)
@@ -475,7 +509,7 @@ final class TCPFileClient: @unchecked Sendable {
             }
             do {
                 let ackPayload = try ServerHelloAckPayload.decode(frame.body)
-                let pinnedHostKey = currentProfile()?.hostIdentityPublicKey
+                let pinnedHostKey = currentHandshakeProfileLocked()?.hostIdentityPublicKey
 
                 let handshakeSession = try VPadHandshake.completeClient(
                     state: handshakeState,
@@ -483,22 +517,13 @@ final class TCPFileClient: @unchecked Sendable {
                     pinnedServerIdentity: pinnedHostKey
                 )
 
-                DispatchQueue.main.async {
-                    if var profile = PairingProfileStore.shared.profile {
-                        if profile.hostIdentityPublicKey == nil {
-                            profile.hostIdentityPublicKey = ackPayload.identityPublicKey
-                        }
-                        profile.pairingToken = nil
-                        PairingProfileStore.shared.save(profile)
-                    }
-                }
-
+                authenticatedHostIdentityPublicKey = ackPayload.identityPublicKey
                 session = SessionCrypto(session: handshakeSession, role: .client)
                 self.handshakeState = nil
                 log.info("v2 handshake completed (sessionID: \(handshakeSession.sessionID))")
             } catch {
                 log.error("v2 handshake failed: \(error.localizedDescription, privacy: .public)")
-                closeLocked(reason: "handshake verification failed: \(error.localizedDescription)", reconnect: true)
+                closeLocked(reason: "handshake verification failed: \(error.localizedDescription)", reconnect: candidateProfile == nil)
             }
             return
         }
@@ -591,6 +616,10 @@ final class TCPFileClient: @unchecked Sendable {
             handleActiveApplication(frame.body)
         case .displayMetrics:
             handleDisplayMetrics(frame.body)
+        case .gestureCatalog:
+            handleGestureCatalog(frame.body)
+        case .runningApps:
+            handleRunningApps(frame.body)
         case .error:
             emit(.error("Mac reported an error"))
         default:
@@ -661,6 +690,24 @@ final class TCPFileClient: @unchecked Sendable {
             emit(.displayMetrics(payload))
         } catch {
             log.warning("failed to decode displayMetrics: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func handleGestureCatalog(_ body: Data) {
+        do {
+            let payload = try JSONDecoder().decode(GestureCatalogPayload.self, from: body)
+            emit(.gestureCatalog(payload))
+        } catch {
+            log.warning("failed to decode gestureCatalog: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func handleRunningApps(_ body: Data) {
+        do {
+            let payload = try JSONDecoder().decode(RunningAppsPayload.self, from: body)
+            emit(.runningApps(payload))
+        } catch {
+            log.warning("failed to decode runningApps: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -807,7 +854,7 @@ final class TCPFileClient: @unchecked Sendable {
             uploadLock.unlock()
 
             guard let semaphore else {
-                emit(.error("Upload state was lost"))
+                emit(.fileError(name: name, message: "Upload state was lost."))
                 return
             }
             if semaphore.wait(timeout: .now() + 30) == .timedOut {
@@ -817,7 +864,7 @@ final class TCPFileClient: @unchecked Sendable {
                 uploadStatus = nil
                 uploadName = nil
                 uploadLock.unlock()
-                emit(.error("Timed out waiting for the Mac to accept \(name)"))
+                emit(.fileError(name: name, message: "Timed out waiting for the Mac to accept \(name)."))
                 return
             }
 
@@ -831,7 +878,7 @@ final class TCPFileClient: @unchecked Sendable {
             if let status {
                 emit(.fileStatus(name: name, status: status))
             } else {
-                emit(.error("Missing FILE_STATUS for \(name)"))
+                emit(.fileError(name: name, message: "Missing transfer confirmation for \(name)."))
             }
         } catch {
             if headerSent {
@@ -842,7 +889,7 @@ final class TCPFileClient: @unchecked Sendable {
             uploadStatus = nil
             uploadName = nil
             uploadLock.unlock()
-            emit(.error("Upload failed: \(error.localizedDescription)"))
+            emit(.fileError(name: name, message: error.localizedDescription))
         }
     }
 
@@ -875,6 +922,7 @@ final class TCPFileClient: @unchecked Sendable {
         guard state != .closed else { return }
         let wasReady = state == .ready
         let wasHandshaking = state == .handshaking
+        let wasReconnecting = isReconnectingSession
         state = .closed
         handshakeWorkItem?.cancel()
         handshakeWorkItem = nil
@@ -887,6 +935,7 @@ final class TCPFileClient: @unchecked Sendable {
         decoder.reset()
         session = nil
         privateKey = nil
+        authenticatedHostIdentityPublicKey = nil
         connectedServiceName = nil
         lastPingTimestamp = nil
         lastPingDate = nil
@@ -903,7 +952,11 @@ final class TCPFileClient: @unchecked Sendable {
         Task {
             await ClientSessionState.shared.disarm()
         }
-        if wasReady || wasHandshaking {
+        if reconnect && isStarted && (wasReady || wasReconnecting) {
+            isReconnectingSession = true
+            emit(.reconnecting(reason: reason))
+        } else if wasReady || wasHandshaking || wasReconnecting {
+            isReconnectingSession = false
             if reconnect && isStarted {
                 emit(.reconnecting(reason: reason))
             } else {
@@ -913,10 +966,18 @@ final class TCPFileClient: @unchecked Sendable {
         log.info("TCP client closed: \(reason, privacy: .public)")
 
         guard reconnect, isStarted else { return }
+        let scheduledAttempt = attemptID
         queue.asyncAfter(deadline: .now() + reconnectDelay) { [weak self] in
-            guard let self, self.isStarted, self.state == .closed else { return }
+            guard let self,
+                  self.isStarted,
+                  self.state == .closed,
+                  self.attemptID == scheduledAttempt else {
+                return
+            }
             self.state = .browsing
-            self.emit(.connecting)
+            if !self.isReconnectingSession {
+                self.emit(.connecting)
+            }
             switch self.transportMode {
             case .automatic:
                 self.startBrowserLocked()
@@ -928,6 +989,28 @@ final class TCPFileClient: @unchecked Sendable {
         }
     }
 
+    private static func resolveActiveRoute(
+        transportMode: TransportMode,
+        remoteHost: String?,
+        path: NWPath?
+    ) -> ActiveTransportRoute {
+        if transportMode == .usb {
+            return .usb
+        }
+        if let remoteHost, remoteHost.hasPrefix("169.254.") || remoteHost == "127.0.0.1" {
+            return .usb
+        }
+        if let interfaces = path?.availableInterfaces {
+            if interfaces.contains(where: { $0.type == .wiredEthernet }) {
+                return .wiredEthernet
+            }
+            if interfaces.contains(where: { $0.type == .wifi }) {
+                return .wifi
+            }
+        }
+        return transportMode == .direct ? .directIP : .wifi
+    }
+
     private static func describe(_ endpoint: NWEndpoint) -> String {
         if case let .service(name, _, _, _) = endpoint {
             return name
@@ -936,9 +1019,10 @@ final class TCPFileClient: @unchecked Sendable {
     }
 
     private func emit(_ event: Event) {
+        let currentAttempt = attemptID
         eventLock.lock()
         let handler = eventHandler
         eventLock.unlock()
-        handler?(event)
+        handler?(currentAttempt, event)
     }
 }

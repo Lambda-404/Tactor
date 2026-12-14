@@ -92,14 +92,70 @@ struct TouchpadSettings: Codable, Equatable, Sendable {
     var holdToDrag: Bool = true
     var dragDelay: Double = 0.30
     var preset: TouchpadPreset = .balanced
+    var basePreset: TouchpadPreset = .balanced
 
     static let balanced = TouchpadSettings()
 
+    init(
+        pointerSpeed: Double = 1.08,
+        acceleration: Double = 1.25,
+        slowPrecision: Double = 0.95,
+        jitterFilter: Double = 0.85,
+        smoothing: Double = 0.45,
+        stopSmoothing: Double = 0.02,
+        scrollSensitivity: Double = 0.80,
+        naturalScrolling: Bool = true,
+        showTouchIndicator: Bool = true,
+        hapticFeedback: Bool = true,
+        holdToDrag: Bool = true,
+        dragDelay: Double = 0.30,
+        preset: TouchpadPreset = .balanced,
+        basePreset: TouchpadPreset = .balanced
+    ) {
+        self.pointerSpeed = pointerSpeed
+        self.acceleration = acceleration
+        self.slowPrecision = slowPrecision
+        self.jitterFilter = jitterFilter
+        self.smoothing = smoothing
+        self.stopSmoothing = stopSmoothing
+        self.scrollSensitivity = scrollSensitivity
+        self.naturalScrolling = naturalScrolling
+        self.showTouchIndicator = showTouchIndicator
+        self.hapticFeedback = hapticFeedback
+        self.holdToDrag = holdToDrag
+        self.dragDelay = dragDelay
+        self.preset = preset
+        self.basePreset = basePreset
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pointerSpeed = try c.decodeIfPresent(Double.self, forKey: .pointerSpeed) ?? 1.08
+        acceleration = try c.decodeIfPresent(Double.self, forKey: .acceleration) ?? 1.25
+        slowPrecision = try c.decodeIfPresent(Double.self, forKey: .slowPrecision) ?? 0.95
+        jitterFilter = try c.decodeIfPresent(Double.self, forKey: .jitterFilter) ?? 0.85
+        smoothing = try c.decodeIfPresent(Double.self, forKey: .smoothing) ?? 0.45
+        stopSmoothing = try c.decodeIfPresent(Double.self, forKey: .stopSmoothing) ?? 0.02
+        scrollSensitivity = try c.decodeIfPresent(Double.self, forKey: .scrollSensitivity) ?? 0.80
+        naturalScrolling = try c.decodeIfPresent(Bool.self, forKey: .naturalScrolling) ?? true
+        showTouchIndicator = try c.decodeIfPresent(Bool.self, forKey: .showTouchIndicator) ?? true
+        hapticFeedback = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedback) ?? true
+        holdToDrag = try c.decodeIfPresent(Bool.self, forKey: .holdToDrag) ?? true
+        dragDelay = try c.decodeIfPresent(Double.self, forKey: .dragDelay) ?? 0.30
+        let decodedPreset = try c.decodeIfPresent(TouchpadPreset.self, forKey: .preset) ?? .balanced
+        preset = decodedPreset
+        basePreset = try c.decodeIfPresent(TouchpadPreset.self, forKey: .basePreset)
+            ?? (decodedPreset == .custom ? .balanced : decodedPreset)
+    }
+
     func applying(_ preset: TouchpadPreset) -> TouchpadSettings {
         var next = preset.base
+        next.holdToDrag = holdToDrag
+        next.dragDelay = dragDelay
         next.showTouchIndicator = showTouchIndicator
         next.hapticFeedback = hapticFeedback
         next.preset = preset
+        next.basePreset = preset == .custom ? basePreset : preset
         return next
     }
 }

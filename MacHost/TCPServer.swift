@@ -28,6 +28,7 @@ private final class TCPControlConnection: @unchecked Sendable {
     private var handshakeWorkItem: DispatchWorkItem?
     private var lastSendError: String?
     private var inputPacketCount = 0
+    fileprivate var peerIdentityPublicKey: Data?
 
     init(server: TCPServer, connection: NWConnection, queue: DispatchQueue) {
         self.server = server
@@ -60,6 +61,27 @@ private final class TCPControlConnection: @unchecked Sendable {
         String(describing: connection.endpoint)
     }
 
+    private var peerRouteLabel: String {
+        if case let .hostPort(host, _) = connection.endpoint {
+            let text = "\(host)"
+            if text == "127.0.0.1" || text == "::1" || text.hasPrefix("169.254.") {
+                return "USB"
+            }
+        }
+        if let path = connection.currentPath {
+            if let endpoint = path.remoteEndpoint, case let .hostPort(host, _) = endpoint {
+                let text = "\(host)"
+                if text == "127.0.0.1" || text == "::1" || text.hasPrefix("169.254.") {
+                    return "USB"
+                }
+            }
+            if path.availableInterfaces.contains(where: { $0.type == .wiredEthernet }) {
+                return "Ethernet"
+            }
+        }
+        return "Wi-Fi"
+    }
+
     func start() {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -81,8 +103,9 @@ private final class TCPControlConnection: @unchecked Sendable {
         handshakeWorkItem = workItem
         queue.asyncAfter(deadline: .now() + 5, execute: workItem)
         log.info("accepted control connection from \(self.peerDescription, privacy: .public)")
+        let gen = server.nextStatusGeneration()
         Task { @MainActor in
-            HostStatus.shared.setConnectionState(.connecting)
+            HostStatus.shared.setConnectionState(.connecting, generation: gen)
         }
     }
 
@@ -154,8 +177,9 @@ private final class TCPControlConnection: @unchecked Sendable {
     // MARK: Handshake
 
     private func handleHello(_ frame: VPadFrame) {
+        let gen = server.nextStatusGeneration()
         Task { @MainActor in
-            HostStatus.shared.setConnectionState(.handshaking)
+            HostStatus.shared.setConnectionState(.handshaking, generation: gen)
         }
         guard let version = frame.body.first else {
             failProtocol(.malformedFrame)
@@ -189,6 +213,7 @@ private final class TCPControlConnection: @unchecked Sendable {
         }
 
         let clientIdentity = clientPayload.identityPublicKey
+        self.peerIdentityPublicKey = clientIdentity
         let isAllowed = PersistentDeviceAllowlistStore.shared.isAllowed(identity: clientIdentity)
 
         if !isAllowed {
@@ -234,12 +259,16 @@ private final class TCPControlConnection: @unchecked Sendable {
             sendPlaintext(.helloAck, body: ackPayload.encode())
             sendPlaintext(.ready)
             sendDisplayMetrics(isUserOverrideFromMac: false, revision: server.nextMappingRevision())
+            sendGestureCatalog()
 
+            let gen = server.nextStatusGeneration()
+            let route = peerRouteLabel
             Task { @MainActor in
-                HostStatus.shared.markConnected(peer: peer)
+                HostStatus.shared.markConnected(peer: peer, route: route, generation: gen)
                 if let frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
                     TCPServer.shared.broadcastActiveApplication(frontApp)
                 }
+                TCPServer.shared.broadcastRunningApps()
             }
             log.info("v2 session ready with \(peer, privacy: .public) (sessionID: \(sessionID))")
         } catch {
@@ -279,12 +308,16 @@ private final class TCPControlConnection: @unchecked Sendable {
             sendPlaintext(.helloAck, body: ackBody)
             sendPlaintext(.ready)
             sendDisplayMetrics()
+            sendGestureCatalog()
 
+            let gen = server.nextStatusGeneration()
+            let route = peerRouteLabel
             Task { @MainActor in
-                HostStatus.shared.markConnected(peer: peer)
+                HostStatus.shared.markConnected(peer: peer, route: route, generation: gen)
                 if let frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
                     TCPServer.shared.broadcastActiveApplication(frontApp)
                 }
+                TCPServer.shared.broadcastRunningApps()
             }
             log.info("v1 debug session ready with \(peer, privacy: .public)")
         } catch {
@@ -311,7 +344,7 @@ private final class TCPControlConnection: @unchecked Sendable {
             }
             sendEncrypted(.pong, body: frame.body)
             sendStats()
-        case .pong, .stats, .activeApplication, .displayMetrics:
+        case .pong, .stats, .activeApplication, .displayMetrics, .gestureCatalog, .runningApps:
             break
         case .areaMappingUpdate:
             handleAreaMappingUpdate(frame.body)
@@ -380,6 +413,21 @@ private final class TCPControlConnection: @unchecked Sendable {
         )
         if let body = try? JSONEncoder().encode(payload) {
             sendEncrypted(.displayMetrics, body: body)
+        }
+    }
+
+    func sendGestureCatalog() {
+        guard state == .ready else { return }
+        let payload = GestureMapper.shared.catalogPayload()
+        if let body = try? JSONEncoder().encode(payload) {
+            sendEncrypted(.gestureCatalog, body: body)
+        }
+    }
+
+    func sendRunningApps(_ payload: RunningAppsPayload) {
+        guard state == .ready else { return }
+        if let body = try? JSONEncoder().encode(payload) {
+            sendEncrypted(.runningApps, body: body)
         }
     }
 
@@ -468,9 +516,10 @@ private final class TCPControlConnection: @unchecked Sendable {
             EventInjector.shared.releaseAll()
             UDPServer.shared.endSession(token: token)
             Task { await SessionState.shared.disarm(token: token) }
+            let gen = server.nextStatusGeneration()
             Task { @MainActor in
                 EventInjector.shared.areaMapping = AreaMappingViewModel.shared.config
-                HostStatus.shared.markDisconnected()
+                HostStatus.shared.markDisconnected(generation: gen)
             }
         }
         if let lastSendError {
@@ -495,6 +544,8 @@ final class TCPServer: @unchecked Sendable {
     private let stopLock = NSLock()
     private var _isStopping = false
     private var mappingRevision: UInt64 = 0
+    private var statusGeneration: UInt64 = 0
+    private let statusGenLock = NSLock()
     fileprivate var activeConnection: TCPControlConnection?
 
     fileprivate var isStopping: Bool {
@@ -549,11 +600,76 @@ final class TCPServer: @unchecked Sendable {
         return mappingRevision
     }
 
+    fileprivate func nextStatusGeneration() -> UInt64 {
+        statusGenLock.withLock {
+            statusGeneration &+= 1
+            return statusGeneration
+        }
+    }
+
+    func disconnectIfPeerMatches(identityPublicKey: Data) {
+        queue.async { [weak self] in
+            guard let self,
+                  let active = self.activeConnection,
+                  active.peerIdentityPublicKey == identityPublicKey else {
+                return
+            }
+            active.cancel()
+        }
+    }
+
     func broadcastDisplayMetrics(isUserOverrideFromMac: Bool = false) {
         queue.async { [weak self] in
             guard let self, let active = self.activeConnection, active.state == .ready else { return }
             let revision = self.nextMappingRevision()
             active.sendDisplayMetrics(isUserOverrideFromMac: isUserOverrideFromMac, revision: revision)
+        }
+    }
+
+    func broadcastGestureCatalog() {
+        queue.async { [weak self] in
+            guard let self, let active = self.activeConnection, active.state == .ready else { return }
+            active.sendGestureCatalog()
+        }
+    }
+
+    @MainActor
+    func broadcastRunningApps() {
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        var seen: Set<String> = []
+        var descriptors: [MacAppDescriptor] = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            guard app.activationPolicy == .regular,
+                  let bundleID = app.bundleIdentifier,
+                  !bundleID.isEmpty,
+                  bundleID != ownBundleID,
+                  seen.insert(bundleID).inserted else {
+                continue
+            }
+            let displayName = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            descriptors.append(
+                MacAppDescriptor(
+                    bundleIdentifier: bundleID,
+                    name: (displayName?.isEmpty == false ? displayName! : bundleID),
+                    isActive: bundleID == frontmost
+                )
+            )
+        }
+
+        descriptors.sort { lhs, rhs in
+            if lhs.isActive != rhs.isActive { return lhs.isActive }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+
+        let payload = RunningAppsPayload(
+            frontmostBundleIdentifier: frontmost,
+            apps: descriptors
+        )
+        queue.async { [weak self] in
+            guard let self, let active = self.activeConnection, active.state == .ready else { return }
+            active.sendRunningApps(payload)
         }
     }
 

@@ -1,36 +1,85 @@
 import UIKit
 
-/// A short-lived glowing cyan trail drawn under the Pencil. Points are appended
-/// in view coordinates; the path fades out 0.8 s after the last point.
+/// A short-lived hue-shifted Indigo -> Cobalt -> Cyan ink ribbon drawn under the Pencil
+/// at up to 240 Hz. Uses a lightweight `CAGradientLayer` masked by a zero-allocation
+/// quadratic Bezier `CAShapeLayer` so path updates stay synchronous in the hot loop.
 @MainActor
-final class TransientInkLayer: CAShapeLayer {
+final class TransientInkLayer: CALayer {
     private static let maxPoints = 600
+    private let gradientLayer = CAGradientLayer()
+    private let strokeMask = CAShapeLayer()
     private var points: [CGPoint] = []
     private var fadeTask: Task<Void, Never>?
+    private var reduceMotion = false
 
     override init() {
         super.init()
-        fillColor = nil
-        strokeColor = UIColor(red: 0.0, green: 0.9, blue: 1.0, alpha: 1.0).cgColor
-        lineWidth = 3
-        lineCap = .round
-        lineJoin = .round
-        shadowColor = UIColor.cyan.cgColor
-        shadowOpacity = 0.8
-        shadowRadius = 4
-        shadowOffset = .zero
-        isGeometryFlipped = false
+        configureSublayers()
+        applyTheme(palette: .dark(), reduceMotion: false)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        configureSublayers()
+        applyTheme(palette: .dark(), reduceMotion: false)
     }
 
     /// CoreAnimation clones the layer for presentation/animation; without this
-    /// override it raises "Use of unimplemented initializer 'init(layer:)'" on
-    /// the first animated stroke.
+    /// override it raises "Use of unimplemented initializer 'init(layer:)'".
     override init(layer: Any) {
         super.init(layer: layer)
+    }
+
+    private func configureSublayers() {
+        isGeometryFlipped = false
+
+        strokeMask.fillColor = nil
+        strokeMask.strokeColor = UIColor.white.cgColor
+        strokeMask.lineWidth = 3.0
+        strokeMask.lineCap = .round
+        strokeMask.lineJoin = .round
+
+        gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.15)
+        gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.85)
+        gradientLayer.locations = [0.0, 0.52, 1.0]
+        gradientLayer.mask = strokeMask
+        addSublayer(gradientLayer)
+    }
+
+    override func layoutSublayers() {
+        super.layoutSublayers()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = bounds
+        strokeMask.frame = bounds
+        CATransaction.commit()
+    }
+
+    func updateDisplayScale(_ scale: CGFloat) {
+        contentsScale = scale
+        gradientLayer.contentsScale = scale
+        strokeMask.contentsScale = scale
+    }
+
+    func applyTheme(palette: TactorPalette, reduceMotion: Bool) {
+        self.reduceMotion = reduceMotion
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.colors = [
+            palette.uiEnergyBase.cgColor,
+            palette.uiEnergyMid.cgColor,
+            palette.uiEnergyTip.cgColor
+        ]
+        if palette.isHighContrast || reduceMotion {
+            shadowOpacity = 0
+            shadowRadius = 0
+        } else {
+            shadowColor = palette.uiEnergyMid.cgColor
+            shadowOpacity = palette.isDark ? 0.45 : 0.20
+            shadowRadius = palette.isDark ? 3.5 : 2.0
+            shadowOffset = .zero
+        }
+        CATransaction.commit()
     }
 
     func beginStroke() {
@@ -39,7 +88,7 @@ final class TransientInkLayer: CAShapeLayer {
         removeAnimation(forKey: "fade")
         opacity = 1
         points.removeAll(keepingCapacity: true)
-        path = nil
+        strokeMask.path = nil
     }
 
     func append(_ point: CGPoint) {
@@ -59,14 +108,14 @@ final class TransientInkLayer: CAShapeLayer {
         fadeTask?.cancel()
         fadeTask = nil
         points.removeAll()
-        path = nil
+        strokeMask.path = nil
         opacity = 1
         removeAnimation(forKey: "fade")
     }
 
     private func updatePath() {
         guard let first = points.first else {
-            path = nil
+            strokeMask.path = nil
             return
         }
         CATransaction.begin()
@@ -77,8 +126,6 @@ final class TransientInkLayer: CAShapeLayer {
         if points.count == 2 {
             bezier.addLine(to: points[1])
         } else if points.count > 2 {
-            // Quadratic segments through midpoints: the curve stays smooth
-            // without overshooting the captured Pencil samples.
             for index in 1..<(points.count - 1) {
                 let current = points[index]
                 let next = points[index + 1]
@@ -91,7 +138,7 @@ final class TransientInkLayer: CAShapeLayer {
             bezier.addLine(to: points[points.count - 1])
         }
 
-        path = bezier.cgPath
+        strokeMask.path = bezier.cgPath
         opacity = 1
         removeAnimation(forKey: "fade")
         CATransaction.commit()
@@ -100,7 +147,7 @@ final class TransientInkLayer: CAShapeLayer {
     private func scheduleFade() {
         fadeTask?.cancel()
         fadeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(800))
+            try? await Task.sleep(for: .milliseconds(720))
             guard !Task.isCancelled, let self else { return }
             self.fadeOut()
         }
@@ -108,21 +155,25 @@ final class TransientInkLayer: CAShapeLayer {
 
     private func fadeOut() {
         guard !points.isEmpty else { return }
+        if reduceMotion {
+            clearNow()
+            return
+        }
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = 1
         animation.toValue = 0
-        animation.duration = 0.8
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.duration = 0.55
+        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.75, 0.25, 1.0)
         animation.isRemovedOnCompletion = false
         animation.fillMode = .forwards
         opacity = 0
         add(animation, forKey: "fade")
 
         fadeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(820))
+            try? await Task.sleep(for: .milliseconds(570))
             guard !Task.isCancelled, let self else { return }
             self.points.removeAll()
-            self.path = nil
+            self.strokeMask.path = nil
             self.opacity = 1
             self.removeAnimation(forKey: "fade")
         }

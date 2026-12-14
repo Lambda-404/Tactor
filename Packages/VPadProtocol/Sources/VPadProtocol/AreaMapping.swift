@@ -241,6 +241,23 @@ public struct AreaMappingConfiguration: Sendable, Codable, Equatable {
         return CGPoint(x: clampedScreenX, y: clampedScreenY)
     }
 
+    public var effectiveOrientationDegrees: Int {
+        effectiveRotationDegrees()
+    }
+
+    public func effectiveAreaPercentage(for displayBounds: CGRect) -> Int {
+        let rect = activeTabletRect(for: displayBounds)
+        return Int((rect.width * rect.height * 100.0).rounded())
+    }
+
+    public func isAspectCropped(for displayBounds: CGRect) -> Bool {
+        guard mappingMode == .forceProportions else { return false }
+        let portion = sanitizedPortion()
+        let effective = activeTabletRect(for: displayBounds)
+        return abs(effective.width - portion.width) > 0.008
+            || abs(effective.height - portion.height) > 0.008
+    }
+
     private func effectiveRotationDegrees() -> Int {
         var degrees = rotation.rawValue
         if isLeftHanded {
@@ -267,5 +284,50 @@ public struct AreaMappingConfiguration: Sendable, Codable, Equatable {
         let maxW = min(max(raw.width, 0.05), 1.0 - minX)
         let maxH = min(max(raw.height, 0.05), 1.0 - minY)
         return CGRect(x: minX, y: minY, width: maxW, height: maxH)
+    }
+}
+
+public enum MappingCornerPoint: String, CaseIterable, Sendable, Identifiable {
+    case topLeft
+    case topRight
+    case center
+    case bottomLeft
+    case bottomRight
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .topLeft: return "TL"
+        case .topRight: return "TR"
+        case .center: return "Center"
+        case .bottomLeft: return "BL"
+        case .bottomRight: return "BR"
+        }
+    }
+
+    public var accessibilityLabel: String {
+        switch self {
+        case .topLeft: return "Top Left"
+        case .topRight: return "Top Right"
+        case .center: return "Center"
+        case .bottomLeft: return "Bottom Left"
+        case .bottomRight: return "Bottom Right"
+        }
+    }
+
+    public func normalizedPoint(in activeRect: CGRect) -> CGPoint {
+        switch self {
+        case .topLeft:
+            return CGPoint(x: activeRect.minX, y: activeRect.minY)
+        case .topRight:
+            return CGPoint(x: activeRect.maxX, y: activeRect.minY)
+        case .center:
+            return CGPoint(x: activeRect.midX, y: activeRect.midY)
+        case .bottomLeft:
+            return CGPoint(x: activeRect.minX, y: activeRect.maxY)
+        case .bottomRight:
+            return CGPoint(x: activeRect.maxX, y: activeRect.maxY)
+        }
     }
 }

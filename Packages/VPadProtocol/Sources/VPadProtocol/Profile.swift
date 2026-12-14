@@ -1,5 +1,39 @@
 import Foundation
 
+/// Tracks which per-app profile domains explicitly override the global (`*`) configuration.
+public struct ProfileOverrideFlags: Sendable, Codable, Equatable {
+    public var pressureCurve: Bool
+    public var areaMapping: Bool
+    public var pencilSqueeze: Bool
+    public var pencilDoubleTap: Bool
+
+    public init(
+        pressureCurve: Bool = false,
+        areaMapping: Bool = false,
+        pencilSqueeze: Bool = false,
+        pencilDoubleTap: Bool = false
+    ) {
+        self.pressureCurve = pressureCurve
+        self.areaMapping = areaMapping
+        self.pencilSqueeze = pencilSqueeze
+        self.pencilDoubleTap = pencilDoubleTap
+    }
+
+    public static let overrideAll = ProfileOverrideFlags(
+        pressureCurve: true,
+        areaMapping: true,
+        pencilSqueeze: true,
+        pencilDoubleTap: true
+    )
+
+    public static let inheritAll = ProfileOverrideFlags(
+        pressureCurve: false,
+        areaMapping: false,
+        pencilSqueeze: false,
+        pencilDoubleTap: false
+    )
+}
+
 /// Per-app workflow profile (§4.3).
 public struct Profile: Identifiable, Sendable, Codable, Equatable {
     public var id: String { bundleIdentifier }
@@ -10,6 +44,14 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
     public var shortcutLayout: [UInt16]
     public var pencilGestures: PencilGestureBindings
     public var functionKeyActions: [Int: Action]
+    public var overrides: ProfileOverrideFlags?
+
+    public var effectiveOverrides: ProfileOverrideFlags {
+        if bundleIdentifier == "*" {
+            return .inheritAll
+        }
+        return overrides ?? .overrideAll
+    }
 
     public init(
         bundleIdentifier: String,
@@ -18,7 +60,8 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
         areaMapping: AreaMappingConfiguration = AreaMappingConfiguration(),
         shortcutLayout: [UInt16] = [],
         pencilGestures: PencilGestureBindings = PencilGestureBindings(),
-        functionKeyActions: [Int: Action] = [:]
+        functionKeyActions: [Int: Action] = [:],
+        overrides: ProfileOverrideFlags? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.name = name
@@ -27,6 +70,7 @@ public struct Profile: Identifiable, Sendable, Codable, Equatable {
         self.shortcutLayout = shortcutLayout
         self.pencilGestures = pencilGestures
         self.functionKeyActions = functionKeyActions
+        self.overrides = overrides
     }
 
     public static let `default` = Profile(

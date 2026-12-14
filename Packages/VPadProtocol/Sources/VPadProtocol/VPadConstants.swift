@@ -111,6 +111,12 @@ public enum FrameType: UInt8, Sendable, CaseIterable {
     /// Encrypted TCP control frame from MacHost to iPad carrying JSON-encoded
     /// `DisplayMetricsPayload` with active display bounds and resolved mapping configuration.
     case displayMetrics = 0x16
+    /// Encrypted TCP control frame from MacHost to iPad carrying JSON-encoded
+    /// `GestureCatalogPayload` of configured Mac gesture action IDs and human labels.
+    case gestureCatalog = 0x17
+    /// Encrypted TCP control frame from MacHost to iPad carrying JSON-encoded
+    /// `RunningAppsPayload` of active/running macOS GUI applications.
+    case runningApps = 0x18
     case fileHeader = 0x30
     case fileChunk = 0x31
     case fileTrailer = 0x32

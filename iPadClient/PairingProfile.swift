@@ -12,6 +12,12 @@ struct PairedProfile: Codable, Equatable, Sendable {
     var pairingToken: Data?
 }
 
+enum PairingDecodeResult: Equatable, Sendable {
+    case valid(PairedProfile)
+    case expired(macName: String?)
+    case invalid
+}
+
 @MainActor
 final class PairingProfileStore: ObservableObject {
     static let shared = PairingProfileStore()
@@ -39,11 +45,14 @@ final class PairingProfileStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
-    /// Accepts vpad://pair URL or the Mac's JSON payload.
-    func decode(_ string: String) -> PairedProfile? {
+    /// Validates a vpad://pair URL or JSON payload and distinguishes expired codes from invalid ones.
+    nonisolated static func decodeResult(_ string: String) -> PairingDecodeResult {
         if let v2 = PairingPayloadV2.decode(from: string) {
-            guard !v2.isExpired else { return nil }
-            return PairedProfile(
+            if v2.isExpired {
+                let macName = v2.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .expired(macName: macName.isEmpty ? nil : macName)
+            }
+            return .valid(PairedProfile(
                 version: v2.version,
                 name: v2.name,
                 host: v2.host,
@@ -51,10 +60,11 @@ final class PairingProfileStore: ObservableObject {
                 udpPort: v2.udpPort,
                 hostIdentityPublicKey: v2.hostIdentityPublicKey,
                 pairingToken: v2.pairingToken
-            )
+            ))
         }
 
-        if let url = URL(string: string), url.scheme == "vpad", let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+        if let url = URL(string: string), url.scheme == "vpad",
+           let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             var dict: [String: Any] = [:]
             for item in components.queryItems ?? [] {
                 if let value = item.value {
@@ -63,21 +73,35 @@ final class PairingProfileStore: ObservableObject {
             }
             guard let data = try? JSONSerialization.data(withJSONObject: dict),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return nil
+                return .invalid
             }
-            if let host = object["host"] as? String, let name = object["name"] as? String {
+            if let host = object["host"] as? String,
+               let name = object["name"] as? String,
+               !host.isEmpty {
                 let tcp = UInt16(object["tcp"] as? String ?? "") ?? 8889
                 let udp = UInt16(object["udp"] as? String ?? "") ?? 8888
-                return PairedProfile(version: 1, name: name, host: host, tcpPort: tcp, udpPort: udp)
+                return .valid(PairedProfile(version: 1, name: name, host: host, tcpPort: tcp, udpPort: udp))
             }
-            return nil
+            return .invalid
         }
 
         guard let data = string.data(using: .utf8),
               let profile = try? JSONDecoder().decode(PairedProfile.self, from: data),
               !profile.host.isEmpty else {
-            return nil
+            return .invalid
         }
-        return profile
+        return .valid(profile)
+    }
+
+    func decodeResult(_ string: String) -> PairingDecodeResult {
+        Self.decodeResult(string)
+    }
+
+    /// Accepts vpad://pair URL or the Mac's JSON payload.
+    func decode(_ string: String) -> PairedProfile? {
+        if case .valid(let profile) = Self.decodeResult(string) {
+            return profile
+        }
+        return nil
     }
 }

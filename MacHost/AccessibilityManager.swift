@@ -13,13 +13,13 @@ final class AccessibilityManager: ObservableObject {
     private static let promptOptionKey = "AXTrustedCheckOptionPrompt"
 
     @Published private(set) var isTrusted: Bool
+    @Published private(set) var hasPrompted = false
     private nonisolated static let snapshotLock = NSLock()
     nonisolated(unsafe) private static var _isTrustedSnapshot: Bool = false
     nonisolated static var isTrustedSnapshot: Bool {
         snapshotLock.withLock { _isTrustedSnapshot }
     }
     private var pollTask: Task<Void, Never>?
-    private var hasPrompted = false
 
     private init() {
         let initialTrusted: Bool

@@ -357,3 +357,52 @@ public enum VPadFileNameSanitizer {
         return candidate
     }
 }
+
+public struct GestureCatalogEntry: Sendable, Codable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var summary: String
+    public var kind: String
+
+    public init(id: String, name: String, summary: String, kind: String) {
+        self.id = id
+        self.name = name
+        self.summary = summary
+        self.kind = kind
+    }
+}
+
+public struct GestureCatalogPayload: Sendable, Codable, Equatable {
+    public var revision: Int
+    public var updatedAtEpochMs: Int64
+    public var actions: [GestureCatalogEntry]
+
+    public init(revision: Int = 1, updatedAtEpochMs: Int64 = 0, actions: [GestureCatalogEntry] = []) {
+        self.revision = revision
+        self.updatedAtEpochMs = updatedAtEpochMs
+        self.actions = actions
+    }
+}
+
+public struct MacAppDescriptor: Sendable, Codable, Equatable, Identifiable {
+    public var id: String { bundleIdentifier }
+    public var bundleIdentifier: String
+    public var name: String
+    public var isActive: Bool
+
+    public init(bundleIdentifier: String, name: String, isActive: Bool = false) {
+        self.bundleIdentifier = bundleIdentifier
+        self.name = name
+        self.isActive = isActive
+    }
+}
+
+public struct RunningAppsPayload: Sendable, Codable, Equatable {
+    public var frontmostBundleIdentifier: String?
+    public var apps: [MacAppDescriptor]
+
+    public init(frontmostBundleIdentifier: String? = nil, apps: [MacAppDescriptor] = []) {
+        self.frontmostBundleIdentifier = frontmostBundleIdentifier
+        self.apps = apps
+    }
+}

@@ -13,9 +13,17 @@ private enum ScrubEdge {
 @MainActor
 final class HybridCanvasView: UIView {
     var onPacket: ((VPadPacket) -> Void)?
-    var ambientColor: UIColor = UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: 1.0) {
-        didSet { setNeedsDisplay() }
+    var onActiveContactsChanged: ((Bool) -> Void)?
+    var onAuthoritativeAspectRatioChanged: ((Double) -> Void)?
+    var isRemoteInputBlocked: Bool = false {
+        didSet {
+            if isRemoteInputBlocked && !oldValue {
+                cancelAllActiveInputs()
+            }
+        }
     }
+    private var palette: TactorPalette = .dark()
+    private var reduceMotion: Bool = false
     /// Normalized `[0, 1] × [0, 1]` active working rectangle under Force Proportions / Portion mapping.
     var activeNormalizedRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1) {
         didSet {
@@ -25,8 +33,14 @@ final class HybridCanvasView: UIView {
         }
     }
     var onPencilDrawingChanged: ((Bool) -> Void)?
+    var onFirstUserInput: (() -> Void)?
+    var onCalibrateArea: (() -> Void)?
+    private var didReportFirstInput = false
 
     private(set) var activeRect: CGRect = .zero
+    private var pendingBounds: CGRect?
+    private var lastReportedAspectRatio: Double = 0
+    private var lastReportedContactsActive = false
     private let inkLayer = TransientInkLayer()
     private let inkMask = CAShapeLayer()
     private var hoverRecognizer: UIHoverGestureRecognizer?
@@ -61,6 +75,7 @@ final class HybridCanvasView: UIView {
     private var twoFingerLastSpread: CGFloat = 0
     private var fnActionTriggered = false
     private let touchIndicator = CAShapeLayer()
+    private let hoverIndicator = CAShapeLayer()
 
     private var isGuidedAccessEnabled = GuidedAccessMonitor.shared.isEnabled
     private var guidedAccessObserver: NSObjectProtocol?
@@ -79,12 +94,15 @@ final class HybridCanvasView: UIView {
         isOpaque = false
         isMultipleTouchEnabled = true
 
-        touchIndicator.fillColor = UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: 0.18).cgColor
-        touchIndicator.strokeColor = UIColor(red: 0.0, green: 0.90, blue: 1.0, alpha: 0.60).cgColor
-        touchIndicator.lineWidth = 1
+        touchIndicator.lineWidth = 1.25
         touchIndicator.isHidden = true
+
+        hoverIndicator.lineWidth = 1.25
+        hoverIndicator.isHidden = true
+
         layer.addSublayer(inkLayer)
         inkLayer.mask = inkMask
+        layer.addSublayer(hoverIndicator)
         layer.addSublayer(touchIndicator)
 
         safetyZone.isHidden = isGuidedAccessEnabled
@@ -104,6 +122,9 @@ final class HybridCanvasView: UIView {
         }
         safetyZone.onLaunchpad = { [weak self] in
             self?.sendSystemAction(.launchpad)
+        }
+        safetyZone.onCalibrateArea = { [weak self] in
+            self?.onCalibrateArea?()
         }
         addSubview(safetyZone)
 
@@ -131,6 +152,30 @@ final class HybridCanvasView: UIView {
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
         hoverRecognizer = hover
+
+        applyTheme(palette: .dark(), reduceMotion: false)
+    }
+
+    func applyTheme(palette: TactorPalette, reduceMotion: Bool) {
+        let changed = (self.palette.isDark != palette.isDark)
+            || (self.palette.isHighContrast != palette.isHighContrast)
+            || (self.reduceMotion != reduceMotion)
+        self.palette = palette
+        self.reduceMotion = reduceMotion
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        touchIndicator.fillColor = palette.uiEnergyMid.withAlphaComponent(palette.isDark ? 0.16 : 0.12).cgColor
+        touchIndicator.strokeColor = palette.uiEnergyMid.withAlphaComponent(palette.isDark ? 0.72 : 0.62).cgColor
+        hoverIndicator.fillColor = palette.uiEnergyTip.withAlphaComponent(palette.isDark ? 0.10 : 0.07).cgColor
+        hoverIndicator.strokeColor = palette.uiEnergyMid.withAlphaComponent(palette.isDark ? 0.68 : 0.56).cgColor
+        CATransaction.commit()
+
+        inkLayer.applyTheme(palette: palette, reduceMotion: reduceMotion)
+        safetyZone.applyTheme(palette: palette)
+        if changed {
+            setNeedsDisplay()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -141,23 +186,63 @@ final class HybridCanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        activeRect = bounds
+        guard bounds.width > 10, bounds.height > 10 else { return }
+        if hasActiveContacts {
+            pendingBounds = bounds
+            return
+        }
+        pendingBounds = nil
+        commitCanvasGeometry(bounds)
+    }
+
+    private var hasActiveContacts: Bool {
+        isPencilDown
+            || !fingerTouches.isEmpty
+            || dragTouch != nil
+            || scrubTouch != nil
+            || isHoldDragging
+            || gestureActive
+    }
+
+    private func notifyContactStateChange() {
+        let active = hasActiveContacts
+        if active != lastReportedContactsActive {
+            lastReportedContactsActive = active
+            onActiveContactsChanged?(active)
+        }
+        if !active, let pending = pendingBounds {
+            pendingBounds = nil
+            commitCanvasGeometry(pending)
+        }
+    }
+
+    private func commitCanvasGeometry(_ targetBounds: CGRect) {
+        activeRect = targetBounds
         let radius: CGFloat = 22
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        inkLayer.frame = bounds
-        inkLayer.contentsScale = traitCollection.displayScale
-        inkMask.frame = bounds
+        let scale = traitCollection.displayScale
+        inkLayer.frame = targetBounds
+        inkLayer.updateDisplayScale(scale)
+        inkMask.frame = targetBounds
         inkMask.path = UIBezierPath(
             roundedRect: activeRect,
             cornerRadius: radius
         ).cgPath
-        touchIndicator.frame = bounds
-        touchIndicator.contentsScale = traitCollection.displayScale
+        hoverIndicator.frame = targetBounds
+        hoverIndicator.contentsScale = scale
+        touchIndicator.frame = targetBounds
+        touchIndicator.contentsScale = scale
         CATransaction.commit()
-        safetyZone.frame = bounds
+        safetyZone.frame = targetBounds
         safetyZone.setNeedsLayout()
         setNeedsDisplay()
+
+        let ratio = Double(targetBounds.width / max(targetBounds.height, 1))
+        if abs(ratio - lastReportedAspectRatio) > 0.005 {
+            lastReportedAspectRatio = ratio
+            onAuthoritativeAspectRatioChanged?(ratio)
+        }
     }
 
     override func draw(_ rect: CGRect) {
@@ -171,34 +256,13 @@ final class HybridCanvasView: UIView {
 
         context.saveGState()
         context.addPath(canvasPath.cgPath)
-        let fill = focused
-            ? UIColor(red: 0.035, green: 0.035, blue: 0.043, alpha: 1.0)
-            : UIColor(red: 0.078, green: 0.078, blue: 0.086, alpha: 1.0)
+        let fill = focused ? palette.uiCanvasPadFocused : palette.uiCanvasPad
         context.setFillColor(fill.cgColor)
         context.fillPath()
-
-        if !focused {
-            context.addPath(canvasPath.cgPath)
-            context.clip()
-            context.setFillColor(UIColor.white.withAlphaComponent(0.04).cgColor)
-            let step: CGFloat = 48
-            var x = activeRect.minX + step / 2
-            while x < activeRect.maxX {
-                var y = activeRect.minY + step / 2
-                while y < activeRect.maxY {
-                    context.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
-                    y += step
-                }
-                x += step
-            }
-            context.restoreGState()
-        } else {
-            context.restoreGState()
-        }
+        context.restoreGState()
 
         if !focused {
             drawActiveMappingOverlay(in: context, canvasPath: canvasPath)
-            drawSafetyChrome(in: context)
         }
     }
 
@@ -208,86 +272,63 @@ final class HybridCanvasView: UIView {
             || activeNormalizedRect.minY > eps
             || activeNormalizedRect.width < (1.0 - eps)
             || activeNormalizedRect.height < (1.0 - eps)
-        guard isCropped, activeRect.width > 10, activeRect.height > 10 else { return }
+        guard activeRect.width > 10, activeRect.height > 10 else { return }
 
         let subRect = CGRect(
             x: activeRect.minX + activeNormalizedRect.minX * activeRect.width,
             y: activeRect.minY + activeNormalizedRect.minY * activeRect.height,
             width: activeNormalizedRect.width * activeRect.width,
             height: activeNormalizedRect.height * activeRect.height
-        ).insetBy(dx: 0.5, dy: 0.5)
+        ).insetBy(dx: isCropped ? 0.5 : 8, dy: isCropped ? 0.5 : 8)
 
-        // Dim exterior dead-zone strips cleanly while leaving active 1:1 surface clear.
         context.saveGState()
         context.addPath(canvasPath.cgPath)
         context.clip()
-        let maskPath = UIBezierPath(rect: activeRect)
-        let cutoutPath = UIBezierPath(roundedRect: subRect, cornerRadius: 10)
-        maskPath.append(cutoutPath)
-        maskPath.usesEvenOddFillRule = true
-        context.addPath(maskPath.cgPath)
-        context.setFillColor(UIColor.black.withAlphaComponent(0.46).cgColor)
-        context.fillPath(using: .evenOdd)
 
-        // Subtle diagonal hatch inside exterior deadzones
-        context.saveGState()
-        context.addPath(maskPath.cgPath)
-        context.clip(using: .evenOdd)
-        context.setStrokeColor(UIColor.white.withAlphaComponent(0.065).cgColor)
-        context.setLineWidth(1.0)
-        let hatchStep: CGFloat = 16
-        var hx = activeRect.minX - activeRect.height
-        while hx < activeRect.maxX + activeRect.height {
-            context.move(to: CGPoint(x: hx, y: activeRect.minY))
-            context.addLine(to: CGPoint(x: hx + activeRect.height, y: activeRect.maxY))
-            hx += hatchStep
+        if isCropped {
+            // Soft tonal exterior margin while keeping finger trackpad input clear.
+            let maskPath = UIBezierPath(rect: activeRect)
+            let cutoutPath = UIBezierPath(roundedRect: subRect, cornerRadius: 10)
+            maskPath.append(cutoutPath)
+            maskPath.usesEvenOddFillRule = true
+            context.addPath(maskPath.cgPath)
+            context.setFillColor(palette.uiDeadzoneScrim.cgColor)
+            context.fillPath(using: .evenOdd)
+
+            context.setStrokeColor(palette.uiEnergyMid.withAlphaComponent(palette.isDark ? 0.52 : 0.46).cgColor)
+            context.setLineWidth(palette.isHighContrast ? 2.0 : 1.25)
+            context.addPath(cutoutPath.cgPath)
+            context.strokePath()
         }
-        context.strokePath()
-        context.restoreGState()
 
-        // Draw crisp 1pt boundary frame around active mapping surface.
-        context.setStrokeColor(UIColor.white.withAlphaComponent(0.24).cgColor)
-        context.setLineWidth(1.0)
-        context.addPath(cutoutPath.cgPath)
-        context.strokePath()
-        context.restoreGState()
-    }
+        // Subtle corner L-brackets marking the active Apple Pencil boundary.
+        let arm: CGFloat = 14
+        let insetRect = subRect.insetBy(dx: 2, dy: 2)
+        if insetRect.width > arm * 2.5, insetRect.height > arm * 2.5 {
+            let bracketPath = UIBezierPath()
+            // Top-left
+            bracketPath.move(to: CGPoint(x: insetRect.minX, y: insetRect.minY + arm))
+            bracketPath.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.minY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.minX + arm, y: insetRect.minY))
+            // Top-right
+            bracketPath.move(to: CGPoint(x: insetRect.maxX - arm, y: insetRect.minY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.minY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.minY + arm))
+            // Bottom-left
+            bracketPath.move(to: CGPoint(x: insetRect.minX, y: insetRect.maxY - arm))
+            bracketPath.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.minX + arm, y: insetRect.maxY))
+            // Bottom-right
+            bracketPath.move(to: CGPoint(x: insetRect.maxX - arm, y: insetRect.maxY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
+            bracketPath.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY - arm))
 
-    private func drawSafetyChrome(in context: CGContext) {
-        let trackLength: CGFloat = 100
-        let edgeInset: CGFloat = 44
-        let tracks = [
-            CGRect(
-                x: bounds.minX + edgeInset - 1.5,
-                y: bounds.midY - trackLength / 2,
-                width: 3,
-                height: trackLength
-            ),
-            CGRect(
-                x: bounds.maxX - edgeInset - 1.5,
-                y: bounds.midY - trackLength / 2,
-                width: 3,
-                height: trackLength
-            ),
-            CGRect(
-                x: bounds.midX - trackLength / 2,
-                y: bounds.minY + edgeInset - 1.5,
-                width: trackLength,
-                height: 3
-            ),
-            CGRect(
-                x: bounds.midX - trackLength / 2,
-                y: bounds.maxY - edgeInset - 1.5,
-                width: trackLength,
-                height: 3
-            )
-        ]
-
-        context.saveGState()
-        context.setFillColor(UIColor.white.withAlphaComponent(0.065).cgColor)
-        for track in tracks {
-            context.addPath(UIBezierPath(roundedRect: track, cornerRadius: 1.5).cgPath)
-            context.fillPath()
+            context.setStrokeColor(palette.uiEnergyMid.withAlphaComponent(isCropped ? 0.78 : 0.42).cgColor)
+            context.setLineWidth(palette.isHighContrast ? 2.2 : 1.5)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.addPath(bracketPath.cgPath)
+            context.strokePath()
         }
         context.restoreGState()
     }
@@ -341,6 +382,8 @@ final class HybridCanvasView: UIView {
         ignoredTouches.removeAll()
         resetFingerState()
         hideTouchIndicator()
+        hideHoverIndicator()
+        notifyContactStateChange()
     }
 
     // MARK: - Guided Access / safety mode
@@ -591,6 +634,14 @@ final class HybridCanvasView: UIView {
     // MARK: - Hover / proximity
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
+        guard !isRemoteInputBlocked else {
+            hideHoverIndicator()
+            if isProximityActive {
+                sendProximity(.ended)
+                isProximityActive = false
+            }
+            return
+        }
         switch recognizer.state {
         case .began, .changed:
             cancelProximityLeave()
@@ -599,8 +650,12 @@ final class HybridCanvasView: UIView {
                 sendProximity(.began)
                 isProximityActive = true
             }
+            if !isPencilDown {
+                updateHoverIndicator(at: recognizer.location(in: self))
+            }
             sendHover(recognizer)
         case .ended, .cancelled, .failed:
+            hideHoverIndicator()
             if isProximityActive {
                 sendProximity(.ended)
                 isProximityActive = false
@@ -657,6 +712,12 @@ final class HybridCanvasView: UIView {
     // MARK: - Touch handling
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !isRemoteInputBlocked else {
+            for touch in touches {
+                ignoredTouches.insert(ObjectIdentifier(touch))
+            }
+            return
+        }
         let pencilTouches = touches.filter { $0.type == .pencil }
         if !pencilTouches.isEmpty {
             // A pencil-down immediately ends any finger trackpad/gesture path,
@@ -675,6 +736,7 @@ final class HybridCanvasView: UIView {
             cancelStopMotion()
             releaseHoldDrag()
             hideTouchIndicator()
+            hideHoverIndicator()
 
             pencilActiveUntil = CACurrentMediaTime() + 0.8
             cancelProximityLeave()
@@ -690,12 +752,18 @@ final class HybridCanvasView: UIView {
                     inkLayer.append(point)
                 }
             }
+            notifyContactStateChange()
             return
         }
 
         let directTouches = touches.filter { $0.type == .direct }
         guard !directTouches.isEmpty else { return }
-        guard !PencilSettingsStore.shared.settings.penOnly else { return }
+        guard !PencilSettingsStore.shared.settings.penOnly else {
+            for touch in directTouches {
+                ignoredTouches.insert(ObjectIdentifier(touch))
+            }
+            return
+        }
         if CACurrentMediaTime() < pencilActiveUntil {
             for touch in directTouches {
                 ignoredTouches.insert(ObjectIdentifier(touch))
@@ -725,6 +793,7 @@ final class HybridCanvasView: UIView {
            fingerTouches.isEmpty,
            SafetyGestureState.shared.isDragHeld {
             beginSafetyDrag(touch)
+            notifyContactStateChange()
             return
         }
 
@@ -749,6 +818,7 @@ final class HybridCanvasView: UIView {
             }
             if let edge = scrubberEdge(at: point) {
                 beginScrub(edge: edge, touch: touch)
+                notifyContactStateChange()
                 return
             }
         }
@@ -758,6 +828,7 @@ final class HybridCanvasView: UIView {
         }
         cancelStopMotion()
         handleFingerCountChange()
+        notifyContactStateChange()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -787,6 +858,7 @@ final class HybridCanvasView: UIView {
             return
         }
 
+        guard !PencilSettingsStore.shared.settings.penOnly else { return }
         let directTouches = touches.filter { $0.type == .direct && !ignoredTouches.contains(ObjectIdentifier($0)) }
         guard !directTouches.isEmpty else { return }
         for touch in directTouches where !fingerTouches.contains(where: { $0 === touch }) {
@@ -811,6 +883,7 @@ final class HybridCanvasView: UIView {
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 self?.onPencilDrawingChanged?(false)
             }
+            notifyContactStateChange()
             return
         }
 
@@ -819,10 +892,12 @@ final class HybridCanvasView: UIView {
 
         if let dragTouch, touches.contains(where: { $0 === dragTouch }) {
             endSafetyDrag()
+            notifyContactStateChange()
             return
         }
         if let scrubTouch, touches.contains(where: { $0 === scrubTouch }) {
             cancelScrub()
+            notifyContactStateChange()
             return
         }
 
@@ -840,6 +915,7 @@ final class HybridCanvasView: UIView {
                 }
                 fingerTouches.removeAll()
             }
+            notifyContactStateChange()
             return
         }
 
@@ -854,6 +930,7 @@ final class HybridCanvasView: UIView {
             lastOneFingerPoint = fingerTouches[0].location(in: self)
         }
         resetFingerTrackingIfNeeded()
+        notifyContactStateChange()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -867,6 +944,7 @@ final class HybridCanvasView: UIView {
         }
         if !pencilTouches.isEmpty {
             scheduleProximityLeave()
+            notifyContactStateChange()
             return
         }
 
@@ -890,6 +968,7 @@ final class HybridCanvasView: UIView {
         cancelStopMotion()
         releaseHoldDrag()
         hideTouchIndicator()
+        notifyContactStateChange()
     }
 
     // MARK: - Finger trackpad / gestures
@@ -1244,6 +1323,38 @@ final class HybridCanvasView: UIView {
         touchIndicator.isHidden = true
     }
 
+    private func updateHoverIndicator(at point: CGPoint) {
+        let outerRadius: CGFloat = 11
+        let innerRadius: CGFloat = 2.2
+        let path = UIBezierPath(
+            ovalIn: CGRect(
+                x: point.x - outerRadius,
+                y: point.y - outerRadius,
+                width: outerRadius * 2,
+                height: outerRadius * 2
+            )
+        )
+        path.append(
+            UIBezierPath(
+                ovalIn: CGRect(
+                    x: point.x - innerRadius,
+                    y: point.y - innerRadius,
+                    width: innerRadius * 2,
+                    height: innerRadius * 2
+                )
+            )
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hoverIndicator.path = path.cgPath
+        hoverIndicator.isHidden = false
+        CATransaction.commit()
+    }
+
+    private func hideHoverIndicator() {
+        hoverIndicator.isHidden = true
+    }
+
     // MARK: - Stylus packets
 
     private func sendCoalescedStroke(_ touch: UITouch, event: UIEvent?) {
@@ -1309,6 +1420,12 @@ final class HybridCanvasView: UIView {
     // MARK: - Helpers
 
     private func send(_ packet: VPadPacket) {
+        if !didReportFirstInput,
+           !isRemoteInputBlocked,
+           packet.type == EventType.stylusStroke.rawValue || (packet.type == EventType.trackpadMove.rawValue && (abs(packet.x) > 0.01 || abs(packet.y) > 0.01)) {
+            didReportFirstInput = true
+            onFirstUserInput?()
+        }
         onPacket?(packet)
     }
 
@@ -1333,9 +1450,14 @@ private final class SafetyZoneView: UIView {
     var onDragChanged: ((Bool) -> Void)?
     var onShowDesktop: (() -> Void)?
     var onLaunchpad: (() -> Void)?
+    var onCalibrateArea: (() -> Void)?
 
     private let fnButton = SafetyHoldButton(title: "Fn")
     private let dragButton = SafetyHoldButton(title: "Drag")
+    private let calibrateButton = SafetyTapButton(
+        symbol: "viewfinder",
+        label: "Calibrate Area"
+    )
     private let desktopButton = SafetyTapButton(
         symbol: "rectangle.on.rectangle",
         label: "Show Desktop"
@@ -1352,6 +1474,7 @@ private final class SafetyZoneView: UIView {
 
         addSubview(fnButton)
         addSubview(dragButton)
+        addSubview(calibrateButton)
         addSubview(desktopButton)
         addSubview(launchpadButton)
 
@@ -1361,6 +1484,7 @@ private final class SafetyZoneView: UIView {
         dragButton.onPressChanged = { [weak self] held in
             self?.onDragChanged?(held)
         }
+        calibrateButton.addTarget(self, action: #selector(calibrateTapped), for: .touchUpInside)
         desktopButton.addTarget(self, action: #selector(showDesktopTapped), for: .touchUpInside)
         launchpadButton.addTarget(self, action: #selector(launchpadTapped), for: .touchUpInside)
     }
@@ -1372,14 +1496,14 @@ private final class SafetyZoneView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let inset: CGFloat = 14
-        let height: CGFloat = 36
+        let height: CGFloat = 44
         let bottom = bounds.maxY - inset
 
-        fnButton.frame = CGRect(x: inset, y: bottom - height, width: 52, height: height)
+        fnButton.frame = CGRect(x: inset, y: bottom - height, width: 54, height: height)
         dragButton.frame = CGRect(
             x: fnButton.frame.maxX + 8,
             y: bottom - height,
-            width: 60,
+            width: 62,
             height: height
         )
 
@@ -1395,11 +1519,21 @@ private final class SafetyZoneView: UIView {
             width: height,
             height: height
         )
+        calibrateButton.frame = CGRect(
+            x: desktopButton.frame.minX - 8 - height,
+            y: bottom - height,
+            width: height,
+            height: height
+        )
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
+    }
+
+    @objc private func calibrateTapped() {
+        onCalibrateArea?()
     }
 
     @objc private func showDesktopTapped() {
@@ -1409,47 +1543,31 @@ private final class SafetyZoneView: UIView {
     @objc private func launchpadTapped() {
         onLaunchpad?()
     }
-}
 
-@MainActor
-private func makeLiquidGlassBackgroundView(cornerRadius: CGFloat) -> UIVisualEffectView {
-    let view: UIVisualEffectView
-    if #available(iOS 26.0, *) {
-        let glass = UIGlassEffect(style: .regular)
-        glass.isInteractive = true
-        view = UIVisualEffectView(effect: glass)
-    } else {
-        view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    func applyTheme(palette: TactorPalette) {
+        fnButton.applyTheme(palette: palette)
+        dragButton.applyTheme(palette: palette)
+        calibrateButton.applyTheme(palette: palette)
+        desktopButton.applyTheme(palette: palette)
+        launchpadButton.applyTheme(palette: palette)
     }
-    view.isUserInteractionEnabled = false
-    view.clipsToBounds = true
-    view.layer.cornerRadius = cornerRadius
-    view.layer.borderWidth = 1
-    view.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    return view
 }
 
 @MainActor
 private final class SafetyHoldButton: UIButton {
     var onPressChanged: ((Bool) -> Void)?
-    private let glassView = makeLiquidGlassBackgroundView(cornerRadius: 18)
-    private let activeFillLayer = CALayer()
+    private let surfaceLayer = CALayer()
+    private var palette: TactorPalette = .dark()
+    private var isHeldDown = false
 
     init(title: String) {
         super.init(frame: .zero)
-        glassView.frame = bounds
-        addSubview(glassView)
-        sendSubviewToBack(glassView)
-
-        activeFillLayer.backgroundColor = UIColor.white.cgColor
-        activeFillLayer.cornerRadius = 18
-        activeFillLayer.isHidden = true
-        layer.insertSublayer(activeFillLayer, above: glassView.layer)
+        surfaceLayer.cornerRadius = 18
+        surfaceLayer.borderWidth = 1
+        layer.insertSublayer(surfaceLayer, at: 0)
 
         setTitle(title, for: .normal)
         titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        setTitleColor(UIColor.white.withAlphaComponent(0.92), for: .normal)
         backgroundColor = .clear
         layer.cornerRadius = 18
         addTarget(self, action: #selector(pressedDown), for: [.touchDown, .touchDragEnter])
@@ -1458,6 +1576,7 @@ private final class SafetyHoldButton: UIButton {
             action: #selector(pressedUp),
             for: [.touchUpInside, .touchUpOutside, .touchCancel]
         )
+        refreshAppearance()
     }
 
     required init?(coder: NSCoder) {
@@ -1466,50 +1585,89 @@ private final class SafetyHoldButton: UIButton {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glassView.frame = bounds
-        activeFillLayer.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surfaceLayer.frame = bounds
+        CATransaction.commit()
         if let label = titleLabel {
             bringSubviewToFront(label)
         }
     }
 
+    func applyTheme(palette: TactorPalette) {
+        self.palette = palette
+        refreshAppearance()
+    }
+
+    private func refreshAppearance() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if isHeldDown {
+            surfaceLayer.backgroundColor = palette.uiTactileMid
+                .withAlphaComponent(palette.isDark ? 0.24 : 0.16)
+                .cgColor
+            surfaceLayer.borderColor = palette.uiTactileMid.cgColor
+            surfaceLayer.borderWidth = palette.isHighContrast ? 2.0 : 1.4
+        } else {
+            surfaceLayer.backgroundColor = palette.uiSurfaceElevated.cgColor
+            surfaceLayer.borderColor = palette.uiBoundary.cgColor
+            surfaceLayer.borderWidth = 1.0
+        }
+        CATransaction.commit()
+        setTitleColor(palette.uiInkPrimary, for: .normal)
+    }
+
     @objc private func pressedDown() {
-        activeFillLayer.isHidden = false
-        setTitleColor(.black, for: .normal)
+        isHeldDown = true
+        refreshAppearance()
         onPressChanged?(true)
     }
 
     @objc private func pressedUp() {
-        activeFillLayer.isHidden = true
-        setTitleColor(UIColor.white.withAlphaComponent(0.92), for: .normal)
+        isHeldDown = false
+        refreshAppearance()
         onPressChanged?(false)
     }
 }
 
 @MainActor
 private final class SafetyTapButton: UIButton {
-    private let glassView = makeLiquidGlassBackgroundView(cornerRadius: 18)
+    private let surfaceLayer = CALayer()
+    private var palette: TactorPalette = .dark()
 
     init(symbol: String, label: String) {
         super.init(frame: .zero)
-        glassView.frame = bounds
-        addSubview(glassView)
-        sendSubviewToBack(glassView)
+        surfaceLayer.cornerRadius = 18
+        surfaceLayer.borderWidth = 1
+        layer.insertSublayer(surfaceLayer, at: 0)
 
         setImage(UIImage(systemName: symbol), for: .normal)
-        tintColor = UIColor.white.withAlphaComponent(0.92)
         backgroundColor = .clear
         layer.cornerRadius = 18
         accessibilityLabel = label
+        applyTheme(palette: .dark())
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func applyTheme(palette: TactorPalette) {
+        self.palette = palette
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surfaceLayer.backgroundColor = palette.uiSurfaceElevated.cgColor
+        surfaceLayer.borderColor = palette.uiBoundary.cgColor
+        CATransaction.commit()
+        tintColor = palette.uiInkPrimary
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        glassView.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surfaceLayer.frame = bounds
+        CATransaction.commit()
         if let img = imageView {
             bringSubviewToFront(img)
         }

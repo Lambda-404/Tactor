@@ -37,6 +37,7 @@ private final class BackspaceTextField: UITextField {
 final class KeyboardCaptureView: UIView, UITextFieldDelegate {
     private let textField = BackspaceTextField()
     private var currentMode: KeyboardMode = .off
+    var isRemoteInputAllowed: Bool = true
     private var hardwareModifiers: UInt16 = 0
     private var pressedKeyCodes = Set<UInt16>()
     private var lastDeleteTimestamp: CFTimeInterval = 0
@@ -98,6 +99,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
     // MARK: - Hardware keyboard
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard isRemoteInputAllowed else { return }
         for press in presses {
             guard let key = press.key else { continue }
             let hid = UInt16(key.keyCode.rawValue)
@@ -116,6 +118,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard isRemoteInputAllowed else { return }
         for press in presses {
             guard let key = press.key else { continue }
             let hid = UInt16(key.keyCode.rawValue)
@@ -132,6 +135,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        guard isRemoteInputAllowed else { return }
         for press in presses {
             guard let key = press.key else { continue }
             let hid = UInt16(key.keyCode.rawValue)
@@ -193,6 +197,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
     }
 
     private func sendSoftwareKey(_ keyCode: UInt16, shift: Bool) {
+        guard isRemoteInputAllowed else { return }
         var modifiers = ModifierState.shared.snapshot()
         if shift {
             modifiers |= ModifierMask.shift.rawValue
@@ -228,7 +233,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
         return true
     }
 
-    private func releaseAllKeys() {
+    func releaseAllKeys() {
         hardwareModifiers = 0
         pressedKeyCodes.removeAll()
         UDPClient.shared.send(VPadPacket.keyboardPress(
@@ -240,7 +245,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
 
     // MARK: - HID → macOS virtual key codes
 
-    private static func modifiers(from flags: UIKeyModifierFlags) -> UInt16 {
+    static func modifiers(from flags: UIKeyModifierFlags) -> UInt16 {
         var mask: UInt16 = 0
         if flags.contains(.command) { mask |= ModifierMask.command.rawValue }
         if flags.contains(.shift) || flags.contains(.alphaShift) { mask |= ModifierMask.shift.rawValue }
@@ -268,7 +273,7 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
         0x5F: 89, 0x60: 91, 0x61: 92, 0x62: 82, 0x63: 65, 0x67: 81
     ]
 
-    private static func macKeyCode(for hid: UInt16) -> UInt16? {
+    static func macKeyCode(for hid: UInt16) -> UInt16? {
         macKeyMap[hid]
     }
 
@@ -336,12 +341,22 @@ final class KeyboardCaptureView: UIView, UITextFieldDelegate {
 
 struct KeyboardHost: UIViewRepresentable {
     @Binding var mode: KeyboardMode
+    var isRemoteInputAllowed: Bool = true
 
     func makeUIView(context: Context) -> KeyboardCaptureView {
         KeyboardCaptureView(frame: .zero)
     }
 
     func updateUIView(_ uiView: KeyboardCaptureView, context: Context) {
+        let wasAllowed = uiView.isRemoteInputAllowed
+        uiView.isRemoteInputAllowed = isRemoteInputAllowed
+        if !isRemoteInputAllowed {
+            if wasAllowed {
+                uiView.releaseAllKeys()
+            }
+            uiView.activate(.off)
+            return
+        }
         uiView.activate(mode)
     }
 }

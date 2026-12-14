@@ -3,49 +3,34 @@ import CoreGraphics
 import Foundation
 import VPadProtocol
 
-enum TransportMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case automatic
-    case usb
-    case direct
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .automatic: return "Automatic · Bonjour"
-        case .usb: return "USB Cable"
-        case .direct: return "Cable / Direct IP"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .automatic:
-            return "Discovers the Mac over Wi-Fi, AWDL or any shared network."
-        case .usb:
-            return "Raw USB-C tunnel through usbmuxd; no Wi-Fi, IP or network interface."
-        case .direct:
-            return "Auto-connects over a direct USB-C cable, or to a Mac IP over Ethernet/hotspot."
-        }
-    }
-}
-
 /// Main-actor UI state fed by the TCP client's background callbacks.
 @MainActor
 final class SessionCoordinator: ObservableObject {
     @Published private(set) var connectionState: VPadConnectionState = .disconnected
     @Published private(set) var transportMode: TransportMode
+    @Published private(set) var activeTransportRoute: ActiveTransportRoute = .unknown
     @Published private(set) var manualHost: String
     @Published private(set) var peerName: String?
+    @Published private(set) var lastKnownPeerName: String?
     @Published private(set) var remoteHost: String?
     @Published private(set) var latencyMilliseconds: Double?
     @Published private(set) var udpLatencyMilliseconds: Double?
     @Published private(set) var droppedPackets: UInt64 = 0
     @Published private(set) var lastUDPNonce: UInt64?
+    @Published private(set) var usbCableDetected: Bool = false
+    @Published private(set) var isReconnectTimedOut: Bool = false
+    @Published private(set) var isKeyboardBlockingInput: Bool = false
+    @Published private(set) var recentDisconnectCount: Int = 0
+    @Published private(set) var lastDisconnectDate: Date?
+    @Published private(set) var telemetryWindowStart: Date?
     @Published private(set) var uploadName: String?
     @Published private(set) var uploadProgress: Double?
     @Published private(set) var lastFileStatus: FileStatus?
+    @Published private(set) var fileTransferError: String?
+    @Published private(set) var fileTransferErrorFileName: String?
     @Published private(set) var lastError: String?
+    @Published private(set) var lastProtocolErrorCode: ProtocolErrorCode?
+    @Published private(set) var lastConnectionDiagnostic: String?
     @Published private(set) var activeAppBundleID: String?
     @Published private(set) var activeProfile: Profile = .default
     @Published var profileStore: ProfileStore = ProfileStore()
@@ -53,26 +38,52 @@ final class SessionCoordinator: ObservableObject {
     @Published private(set) var hostDisplaySize: CGSize = CGSize(width: 1920, height: 1080)
     @Published private(set) var hostDisplayCount: Int = 1
     @Published private(set) var availableDisplays: [DisplayDescriptor] = []
-    @Published private(set) var isHostAccessibilityTrusted: Bool = true
+    @Published private(set) var hostPermissionStatus: HostPermissionStatus = .unknown
+    @Published private(set) var hasCompletedWorkingSession: Bool = false
+    @Published private(set) var pendingPairingName: String?
+    @Published private(set) var pairingNotice: String?
     @Published private(set) var baseAreaMapping: AreaMappingConfiguration
     @Published private(set) var activeAreaMapping: AreaMappingConfiguration = AreaMappingConfiguration()
     @Published private(set) var canvasAspectRatio: Double = 16.0 / 10.0
     @Published private(set) var mappingHighlightTrigger: Int = 0
     @Published private(set) var mappingHighlightLabel: String = ""
+    @Published private(set) var profileDeltaMessage: String?
+    @Published private(set) var macGestureCatalog: [GestureCatalogEntry] = []
+    @Published private(set) var lastGestureCatalogSync: Date?
+    @Published private(set) var macRunningApps: [MacAppDescriptor] = []
+
+    enum ProfileOverrideDomain {
+        case pressureCurve
+        case areaMapping
+        case pencilSqueeze
+        case pencilDoubleTap
+    }
 
     private static let profileStoreKey = "vpad.profileStore"
     private static let lockedProfileKey = "vpad.lockedProfileBundleID"
     private static let baseAreaMappingKey = "vpad.baseAreaMapping.v1"
+    private static let cachedCatalogKey = "vpad.macGestureCatalog.v1"
+    private static let cachedCatalogSyncKey = "vpad.macGestureCatalogSyncAt.v1"
 
     private let defaults = UserDefaults.standard
     private var isStarted = false
+    private var didBootstrap = false
     private var discoveryStarted = false
     private var isApplyingRemoteMapping = false
+    private var isStylusStrokeActive = false
+    private var pendingProfileSyncAfterStroke = false
+    private var profileDeltaClearTask: Task<Void, Never>?
+    private var pairingController = PairingTransactionController()
+    private var pairingTimeoutTask: Task<Void, Never>?
+    private var permissionReportTimeoutTask: Task<Void, Never>?
+    private var reconnectEscalationTask: Task<Void, Never>?
     private var directFallbackTask: Task<Void, Never>?
+    private var activeCableHost: String?
     private var udpPingTask: Task<Void, Never>?
     private var nextUDPPingID: UInt16 = 0
     #if DEBUG
     private var didAutoSmoke = false
+    private var offlinePreviewIgnoreStoredProfile = false
     #endif
 
     init() {
@@ -94,6 +105,7 @@ final class SessionCoordinator: ObservableObject {
         #endif
         transportMode = mode
         manualHost = host
+        lastKnownPeerName = PairingProfileStore.shared.profile?.name
 
         if let data = defaults.data(forKey: Self.profileStoreKey),
            let decoded = try? JSONDecoder().decode(ProfileStore.self, from: data) {
@@ -105,12 +117,17 @@ final class SessionCoordinator: ObservableObject {
         } else {
             baseAreaMapping = AreaMappingConfiguration()
         }
+        if let catalogData = defaults.data(forKey: Self.cachedCatalogKey),
+           let decodedCatalog = try? JSONDecoder().decode([GestureCatalogEntry].self, from: catalogData) {
+            macGestureCatalog = decodedCatalog
+            lastGestureCatalogSync = defaults.object(forKey: Self.cachedCatalogSyncKey) as? Date
+        }
         lockedProfileBundleID = defaults.string(forKey: Self.lockedProfileKey)
         applyEffectiveProfile()
 
-        TCPFileClient.shared.setEventHandler { [weak self] event in
+        TCPFileClient.shared.setEventHandler { [weak self] attemptID, event in
             Task { @MainActor [weak self] in
-                self?.handle(event)
+                self?.handle(attemptID: attemptID, event: event)
             }
         }
         UDPClient.shared.onRekeyNeeded = {
@@ -125,7 +142,8 @@ final class SessionCoordinator: ObservableObject {
             let nanos = Double(diff) * Double(info.numer) / Double(denom)
             let ms = nanos / 1_000_000.0
             Task { @MainActor [weak self] in
-                self?.udpLatencyMilliseconds = ms
+                guard let self, self.connectionState == .active else { return }
+                self.udpLatencyMilliseconds = ms
             }
         }
     }
@@ -134,30 +152,230 @@ final class SessionCoordinator: ObservableObject {
         connectionState == .active
     }
 
+    var isHostAccessibilityTrusted: Bool {
+        hostPermissionStatus == .trusted
+    }
+
+    var canAcceptRemoteInput: Bool {
+        presentationState.isRemoteInputAllowed
+    }
+
+    var presentationState: SessionPresentationState {
+        #if DEBUG
+        let storedProfile = offlinePreviewIgnoreStoredProfile ? nil : PairingProfileStore.shared.profile
+        #else
+        let storedProfile = PairingProfileStore.shared.profile
+        #endif
+        return SessionPresentationState.derive(
+            from: SessionPresentationInput(
+                connectionState: connectionState,
+                transportMode: transportMode,
+                activeRoute: activeTransportRoute,
+                pairedMacName: lastKnownPeerName ?? storedProfile?.name,
+                activePeerName: peerName,
+                pendingPairingName: pendingPairingName,
+                hasPairedProfile: storedProfile != nil,
+                hasCompletedWorkingSession: hasCompletedWorkingSession,
+                permissionStatus: hostPermissionStatus,
+                isReconnectTimedOut: isReconnectTimedOut,
+                isKeyboardBlockingInput: isKeyboardBlockingInput,
+                lastProtocolErrorCode: lastProtocolErrorCode,
+                lastError: lastError
+            )
+        )
+    }
+
+    func setKeyboardBlockingInput(_ isBlocking: Bool) {
+        if isKeyboardBlockingInput != isBlocking {
+            isKeyboardBlockingInput = isBlocking
+        }
+    }
+
+    func bootstrapSessionIfNeeded() {
+        guard !didBootstrap else { return }
+        didBootstrap = true
+
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if env["VPAD_OFFLINE_PREVIEW"] == "1" {
+            if let previewState = env["VPAD_PREVIEW_STATE"] {
+                applyOfflinePreviewState(previewState)
+            } else {
+                let workspaceHookKeys = [
+                    "VPAD_SHOW_RADIAL",
+                    "VPAD_SHOW_CONNECTION",
+                    "VPAD_SHOW_TOUCHPAD_SETTINGS",
+                    "VPAD_SHOW_PENCIL_SETTINGS",
+                    "VPAD_SHOW_FUNCTION_KEYS_SETTINGS",
+                    "VPAD_SHOW_ABOUT_SETTINGS",
+                    "VPAD_SHOW_SETTINGS",
+                    "VPAD_SHOW_AREA_MAPPING",
+                    "VPAD_SHOW_PRESSURE_CURVE",
+                    "VPAD_SHOW_FUNCTION_PAD",
+                    "VPAD_SHOW_KEYBOARD"
+                ]
+                if workspaceHookKeys.contains(where: { env[$0] == "1" }) {
+                    applyOfflinePreviewState("connected")
+                }
+            }
+            return
+        }
+        let hasDebugOverride = env["VPAD_AUTO_SMOKE"] == "1"
+            || env["VPAD_USB_MODE"] == "1"
+            || !(env["VPAD_DIRECT_HOST"] ?? "").isEmpty
+        #else
+        let hasDebugOverride = false
+        #endif
+
+        if let stored = PairingProfileStore.shared.profile {
+            lastKnownPeerName = stored.name
+            if transportMode == .direct && manualHost.isEmpty && stored.host != "usb" {
+                manualHost = stored.host
+            }
+            start()
+        } else if hasDebugOverride {
+            start()
+        }
+    }
+
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        let attemptID = pairingController.beginRegularAttempt()
+        pendingPairingName = nil
         connectionState = .connecting
+        activeTransportRoute = transportMode == .usb ? .usb : .unknown
+        isReconnectTimedOut = false
+        hostPermissionStatus = .unknown
+        lastProtocolErrorCode = nil
         lastError = nil
+        lastConnectionDiagnostic = nil
         remoteHost = nil
         droppedPackets = 0
         lastUDPNonce = nil
+        recentDisconnectCount = 0
+        lastDisconnectDate = nil
+        telemetryWindowStart = nil
         if transportMode == .usb {
             UDPClient.shared.stop()
-            TCPFileClient.shared.startUSB()
+            TCPFileClient.shared.startUSB(attemptID: attemptID)
         } else {
-            TCPFileClient.shared.start(mode: transportMode, host: manualHost)
+            TCPFileClient.shared.start(mode: transportMode, host: manualHost, attemptID: attemptID)
             UDPClient.shared.start(mode: transportMode, host: manualHost)
         }
         startCableDiscovery()
     }
 
+    func beginPairing(with candidate: PairedProfile) {
+        let attempt = pairingController.begin(
+            candidate: candidate,
+            currentProfile: PairingProfileStore.shared.profile,
+            currentMode: transportMode,
+            currentHost: manualHost
+        )
+        pairingTimeoutTask?.cancel()
+        permissionReportTimeoutTask?.cancel()
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = nil
+        directFallbackTask?.cancel()
+        directFallbackTask = nil
+        activeCableHost = nil
+        stopUDPPingLoop()
+
+        isStarted = true
+        transportMode = attempt.targetMode
+        manualHost = attempt.targetHost
+        activeTransportRoute = attempt.targetMode == .usb ? .usb : .unknown
+        isReconnectTimedOut = false
+        pendingPairingName = candidate.name
+        lastKnownPeerName = candidate.name
+        peerName = nil
+        remoteHost = nil
+        latencyMilliseconds = nil
+        udpLatencyMilliseconds = nil
+        droppedPackets = 0
+        lastUDPNonce = nil
+        hostPermissionStatus = .unknown
+        lastProtocolErrorCode = nil
+        lastError = nil
+        lastConnectionDiagnostic = nil
+        pairingNotice = nil
+        connectionState = .connecting
+
+        UDPClient.shared.setPreferredTarget(serviceName: nil, host: nil)
+        TCPFileClient.shared.stop()
+        UDPClient.shared.stop()
+
+        if attempt.targetMode == .usb {
+            TCPFileClient.shared.startUSB(attemptID: attempt.attemptID, candidateProfile: candidate)
+        } else {
+            TCPFileClient.shared.start(
+                mode: attempt.targetMode,
+                host: attempt.targetHost,
+                attemptID: attempt.attemptID,
+                candidateProfile: candidate
+            )
+            UDPClient.shared.start(mode: attempt.targetMode, host: attempt.targetHost)
+        }
+        startCableDiscovery()
+
+        let expectedAttempt = attempt.attemptID
+        pairingTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, let self else { return }
+            self.failPendingPairing(
+                attemptID: expectedAttempt,
+                reason: "Timed out connecting to \(candidate.name)."
+            )
+        }
+    }
+
+    func cancelPendingPairing() {
+        guard let pending = pairingController.pendingAttempt else { return }
+        failPendingPairing(attemptID: pending.attemptID, reason: "Pairing cancelled.")
+    }
+
+    private func failPendingPairing(attemptID: UInt64, reason: String) {
+        guard let rollback = pairingController.rollbackIfMatching(attemptID: attemptID) else { return }
+        pairingTimeoutTask?.cancel()
+        pairingTimeoutTask = nil
+        pendingPairingName = nil
+
+        transportMode = rollback.previousTransportMode
+        manualHost = rollback.previousManualHost
+        lastConnectionDiagnostic = reason
+
+        if let previous = rollback.previousProfile {
+            lastKnownPeerName = previous.name
+            pairingNotice = "\(reason) Kept connection to \(previous.name)."
+            restartRegularTransportLocked()
+        } else {
+            lastKnownPeerName = nil
+            lastError = reason
+            pairingNotice = reason
+            stopTransportOnly()
+        }
+    }
+
     func applyConnection(mode: TransportMode, host: String, persist: Bool = true) {
         let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if mode == .direct, trimmed.isEmpty {
-            lastError = "Enter the Mac IP address for cable/direct mode"
+            lastError = "Enter the Mac IP address for direct IP mode."
+            lastConnectionDiagnostic = lastError
             return
         }
+
+        pairingTimeoutTask?.cancel()
+        pairingTimeoutTask = nil
+        permissionReportTimeoutTask?.cancel()
+        permissionReportTimeoutTask = nil
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = nil
+        activeCableHost = nil
+        pendingPairingName = nil
+        pairingNotice = nil
+        isReconnectTimedOut = false
+
         transportMode = mode
         manualHost = trimmed
         if persist {
@@ -165,12 +383,75 @@ final class SessionCoordinator: ObservableObject {
             defaults.set(trimmed, forKey: "vpad.manualHost")
         }
 
+        if !isStarted {
+            isStarted = true
+            startCableDiscovery()
+        }
+        restartRegularTransportLocked()
+    }
+
+    func retryConnection() {
+        if !isStarted {
+            start()
+        } else {
+            restartRegularTransportLocked()
+        }
+    }
+
+    func recheckHostPermissions() {
+        guard connectionState == .active else {
+            retryConnection()
+            return
+        }
+        hostPermissionStatus = .checking
+        schedulePermissionReportTimeout()
+        sendEffectiveAreaMapping()
+    }
+
+    func forgetPairedMac() {
+        pairingTimeoutTask?.cancel()
+        pairingTimeoutTask = nil
+        permissionReportTimeoutTask?.cancel()
+        permissionReportTimeoutTask = nil
+        pendingPairingName = nil
+        pairingNotice = nil
+        PairingProfileStore.shared.clear()
+        hasCompletedWorkingSession = false
+        lastKnownPeerName = nil
+        lastProtocolErrorCode = nil
+        lastError = nil
+        lastConnectionDiagnostic = nil
+        stop()
+    }
+
+    func clearFileTransferError() {
+        fileTransferError = nil
+        fileTransferErrorFileName = nil
+    }
+
+    func handleForegroundReturn() {
         guard isStarted else { return }
+        if connectionState == .active {
+            sendEffectiveAreaMapping()
+        } else if PairingProfileStore.shared.profile != nil,
+                  connectionState == .disconnected,
+                  lastProtocolErrorCode != .pairingRequired,
+                  lastProtocolErrorCode != .unsupportedVersion {
+            retryConnection()
+        }
+    }
+
+    private func restartRegularTransportLocked() {
+        let attemptID = pairingController.beginRegularAttempt()
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = nil
+        isReconnectTimedOut = false
         connectionState = .connecting
         peerName = nil
         latencyMilliseconds = nil
         udpLatencyMilliseconds = nil
-        isHostAccessibilityTrusted = true
+        hostPermissionStatus = .unknown
+        lastProtocolErrorCode = nil
         UDPClient.shared.setPreferredTarget(serviceName: nil, host: nil)
         stopUDPPingLoop()
         droppedPackets = 0
@@ -178,12 +459,48 @@ final class SessionCoordinator: ObservableObject {
         lastError = nil
         TCPFileClient.shared.stop()
         UDPClient.shared.stop()
-        if mode == .usb {
-            TCPFileClient.shared.startUSB()
+
+        let effectiveMode: TransportMode
+        let effectiveHost: String
+        if transportMode == .automatic, let cableHost = activeCableHost {
+            effectiveMode = .direct
+            effectiveHost = cableHost
+            activeTransportRoute = .usb
         } else {
-            TCPFileClient.shared.start(mode: mode, host: trimmed)
-            UDPClient.shared.start(mode: mode, host: trimmed)
+            effectiveMode = transportMode
+            effectiveHost = manualHost
+            activeTransportRoute = (effectiveMode == .usb || effectiveHost.hasPrefix("169.254.")) ? .usb : .unknown
         }
+
+        if effectiveMode == .usb {
+            TCPFileClient.shared.startUSB(attemptID: attemptID)
+        } else {
+            TCPFileClient.shared.start(mode: effectiveMode, host: effectiveHost, attemptID: attemptID)
+            UDPClient.shared.start(mode: effectiveMode, host: effectiveHost)
+        }
+    }
+
+    private func stopTransportOnly() {
+        pairingController.invalidateCurrentAttempt()
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = nil
+        directFallbackTask?.cancel()
+        directFallbackTask = nil
+        activeCableHost = nil
+        stopUDPPingLoop()
+        TCPFileClient.shared.stop()
+        UDPClient.shared.stop()
+        ModifierState.shared.clear()
+        isStarted = false
+        isReconnectTimedOut = false
+        isKeyboardBlockingInput = false
+        activeTransportRoute = .unknown
+        connectionState = .disconnected
+        hostPermissionStatus = .unknown
+        peerName = nil
+        remoteHost = nil
+        latencyMilliseconds = nil
+        udpLatencyMilliseconds = nil
     }
 
     private func startCableDiscovery() {
@@ -198,6 +515,7 @@ final class SessionCoordinator: ObservableObject {
 
     private func handleCableHost(_ host: String) {
         guard host.hasPrefix("169.254.") else { return }
+        usbCableDetected = true
 
         if transportMode == .usb {
             return
@@ -209,10 +527,18 @@ final class SessionCoordinator: ObservableObject {
             return
         }
 
-        // Automatic mode prefers the physical cable when the link-local beacon
-        // is present. This is what makes a bare USB-C cable plug-and-play.
-        NSLog("VPAD_CABLE_DISCOVERY switching to cable host=%@", host)
-        applyConnection(mode: .direct, host: host, persist: false)
+        // Automatic mode prefers the physical USB-C cable when the link-local beacon
+        // is present, without overwriting the user's Automatic preference.
+        if activeCableHost == host, (isConnected || connectionState == .connecting || connectionState == .handshaking) {
+            return
+        }
+        NSLog("VPAD_CABLE_DISCOVERY using cable host=%@ while preserving automatic mode", host)
+        activeCableHost = host
+        if !isStarted {
+            isStarted = true
+            startCableDiscovery()
+        }
+        restartRegularTransportLocked()
     }
 
     private func scheduleDirectFallback() {
@@ -220,10 +546,16 @@ final class SessionCoordinator: ObservableObject {
         directFallbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard let self, !Task.isCancelled else { return }
-            if self.transportMode == .direct,
-               self.manualHost.hasPrefix("169.254."),
-               !self.isConnected {
+            if self.activeCableHost != nil, !self.isConnected {
                 NSLog("VPAD_CABLE_DISCOVERY link lost; falling back to Bonjour")
+                self.activeCableHost = nil
+                self.usbCableDetected = false
+                self.restartRegularTransportLocked()
+            } else if self.transportMode == .direct,
+                      self.manualHost.hasPrefix("169.254."),
+                      !self.isConnected {
+                NSLog("VPAD_CABLE_DISCOVERY link lost; falling back to Bonjour")
+                self.usbCableDetected = false
                 self.applyConnection(mode: .automatic, host: "", persist: false)
             }
         }
@@ -232,8 +564,17 @@ final class SessionCoordinator: ObservableObject {
     func stop() {
         guard isStarted else { return }
         isStarted = false
+        pairingController.invalidateCurrentAttempt()
+        pairingTimeoutTask?.cancel()
+        pairingTimeoutTask = nil
+        permissionReportTimeoutTask?.cancel()
+        permissionReportTimeoutTask = nil
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = nil
         directFallbackTask?.cancel()
         directFallbackTask = nil
+        activeCableHost = nil
+        usbCableDetected = false
         stopUDPPingLoop()
         if discoveryStarted {
             LinkDiscovery.shared.stop()
@@ -243,7 +584,11 @@ final class SessionCoordinator: ObservableObject {
         UDPClient.shared.stop()
         ModifierState.shared.clear()
         connectionState = .disconnected
-        isHostAccessibilityTrusted = true
+        activeTransportRoute = .unknown
+        isReconnectTimedOut = false
+        isKeyboardBlockingInput = false
+        hostPermissionStatus = .unknown
+        pendingPairingName = nil
         peerName = nil
         remoteHost = nil
         latencyMilliseconds = nil
@@ -254,19 +599,23 @@ final class SessionCoordinator: ObservableObject {
         uploadName = url.lastPathComponent
         uploadProgress = 0
         lastFileStatus = nil
-        lastError = nil
+        fileTransferError = nil
+        fileTransferErrorFileName = nil
         TCPFileClient.shared.uploadFile(at: url)
     }
 
     func sendShortcut(keyCode: UInt16, modifiers: UInt16) {
+        guard canAcceptRemoteInput else { return }
         UDPClient.shared.send(VPadPacket.keyShortcut(keyCode: keyCode, modifiers: modifiers))
     }
 
     func sendKeyboardPress(keyCode: UInt16, phase: Phase, modifiers: UInt16) {
+        guard canAcceptRemoteInput else { return }
         UDPClient.shared.send(VPadPacket.keyboardPress(keyCode: keyCode, phase: phase, modifiers: modifiers))
     }
 
     func sendFunctionKey(_ key: FunctionKey) {
+        guard canAcceptRemoteInput else { return }
         if let custom = actionForFunctionKey(key) {
             executeAction(custom)
         } else {
@@ -275,21 +624,26 @@ final class SessionCoordinator: ObservableObject {
     }
 
     func sendSystemAction(_ action: SystemAction) {
+        guard canAcceptRemoteInput else { return }
         UDPClient.shared.send(VPadPacket.systemAction(action))
     }
 
     func selectTool(_ tool: String) {
+        guard canAcceptRemoteInput else { return }
         switch tool.lowercased() {
         case "eraser":
             sendShortcut(keyCode: 14, modifiers: 0) // 'E'
         case "brush":
             sendShortcut(keyCode: 11, modifiers: 0) // 'B'
+        case "eyedropper":
+            sendShortcut(keyCode: 34, modifiers: 0) // 'I'
         default:
             break
         }
     }
 
     func executeAction(_ action: Action) {
+        guard canAcceptRemoteInput else { return }
         ActionRunner.execute(action, via: self)
     }
 
@@ -297,17 +651,67 @@ final class SessionCoordinator: ObservableObject {
         activeProfile.functionKeyActions[key.rawValue]
     }
 
-    private func handle(_ event: TCPFileClient.Event) {
+    private func handle(attemptID: UInt64, event: TCPFileClient.Event) {
+        guard pairingController.shouldAcceptEvent(attemptID: attemptID) else { return }
         switch event {
         case .connecting:
             connectionState = .connecting
             peerName = nil
+            hostPermissionStatus = .unknown
         case .handshaking:
             connectionState = .handshaking
-        case .connected(let peer):
+            hostPermissionStatus = .unknown
+        case .activeRoute(let route):
+            activeTransportRoute = route
+            if route == .usb {
+                usbCableDetected = true
+            }
+        case .connected(let peer, let hostIdentityPublicKey):
+            pairingTimeoutTask?.cancel()
+            pairingTimeoutTask = nil
+            reconnectEscalationTask?.cancel()
+            reconnectEscalationTask = nil
+            isReconnectTimedOut = false
+            pendingPairingName = nil
+            if telemetryWindowStart == nil {
+                telemetryWindowStart = Date()
+            }
+
+            if let finalized = pairingController.commitIfMatching(
+                attemptID: attemptID,
+                hostIdentityPublicKey: hostIdentityPublicKey
+            ) {
+                PairingProfileStore.shared.save(finalized)
+                defaults.set(transportMode.rawValue, forKey: "vpad.transportMode")
+                defaults.set(manualHost, forKey: "vpad.manualHost")
+                lastKnownPeerName = finalized.name
+                pairingNotice = "Connected to \(finalized.name)"
+            } else if var stored = PairingProfileStore.shared.profile {
+                var needsSave = false
+                if stored.hostIdentityPublicKey == nil, let key = hostIdentityPublicKey {
+                    stored.hostIdentityPublicKey = key
+                    needsSave = true
+                }
+                if stored.pairingToken != nil {
+                    stored.pairingToken = nil
+                    needsSave = true
+                }
+                if needsSave {
+                    PairingProfileStore.shared.save(stored)
+                }
+                lastKnownPeerName = stored.name
+            } else {
+                lastKnownPeerName = peer
+            }
+
             connectionState = .active
+            hasCompletedWorkingSession = true
             peerName = peer
+            lastProtocolErrorCode = nil
             lastError = nil
+            lastConnectionDiagnostic = nil
+            hostPermissionStatus = .checking
+            schedulePermissionReportTimeout()
             directFallbackTask?.cancel()
             directFallbackTask = nil
             applyEffectiveProfile()
@@ -323,22 +727,45 @@ final class SessionCoordinator: ObservableObject {
                 UDPClient.shared.setPreferredTarget(serviceName: serviceName, host: host)
             }
         case .reconnecting(let reason):
+            if pairingController.pendingAttempt != nil {
+                failPendingPairing(attemptID: attemptID, reason: reason)
+                return
+            }
+            permissionReportTimeoutTask?.cancel()
+            permissionReportTimeoutTask = nil
+            if connectionState != .reconnecting {
+                recentDisconnectCount &+= 1
+                lastDisconnectDate = Date()
+                scheduleReconnectEscalation()
+            }
             connectionState = .reconnecting
-            isHostAccessibilityTrusted = true
+            hostPermissionStatus = .unknown
             UDPClient.shared.setPreferredTarget(serviceName: nil, host: nil)
             peerName = nil
             latencyMilliseconds = nil
             udpLatencyMilliseconds = nil
             stopUDPPingLoop()
             lastError = reason
-            if transportMode == .direct, manualHost.hasPrefix("169.254.") {
+            lastConnectionDiagnostic = reason
+            if activeCableHost != nil || (transportMode == .direct && manualHost.hasPrefix("169.254.")) {
                 scheduleDirectFallback()
             }
         case .remoteAddress(let host):
             remoteHost = host
         case .disconnected(let reason):
+            if pairingController.pendingAttempt != nil {
+                failPendingPairing(attemptID: attemptID, reason: reason)
+                return
+            }
+            permissionReportTimeoutTask?.cancel()
+            permissionReportTimeoutTask = nil
+            reconnectEscalationTask?.cancel()
+            reconnectEscalationTask = nil
+            isReconnectTimedOut = false
             connectionState = .disconnected
-            isHostAccessibilityTrusted = true
+            activeTransportRoute = .unknown
+            hostPermissionStatus = .unknown
+            macRunningApps = []
             UDPClient.shared.setPreferredTarget(serviceName: nil, host: nil)
             peerName = nil
             latencyMilliseconds = nil
@@ -347,12 +774,22 @@ final class SessionCoordinator: ObservableObject {
             droppedPackets = 0
             lastUDPNonce = nil
             lastError = reason
-            if transportMode == .direct, manualHost.hasPrefix("169.254.") {
+            lastConnectionDiagnostic = reason
+            if activeCableHost != nil || (transportMode == .direct && manualHost.hasPrefix("169.254.")) {
                 scheduleDirectFallback()
             }
         case .handshakeError(let code, let message):
+            lastProtocolErrorCode = code
             lastError = message
-            isHostAccessibilityTrusted = true
+            lastConnectionDiagnostic = message
+            if pairingController.pendingAttempt != nil,
+               code == .pairingRequired || code == .unsupportedVersion || code == .hostBusy {
+                failPendingPairing(attemptID: attemptID, reason: message)
+                return
+            }
+            permissionReportTimeoutTask?.cancel()
+            permissionReportTimeoutTask = nil
+            hostPermissionStatus = .unknown
             UDPClient.shared.setPreferredTarget(serviceName: nil, host: nil)
             connectionState = (code == .pairingRequired || code == .unsupportedVersion) ? .disconnected : .reconnecting
         case .latency(let milliseconds):
@@ -363,6 +800,7 @@ final class SessionCoordinator: ObservableObject {
         case .fileProgress(let name, let progress):
             uploadName = name
             uploadProgress = progress
+            fileTransferError = nil
         case .fileStatus(let name, let status):
             uploadName = name
             uploadProgress = 1
@@ -373,18 +811,28 @@ final class SessionCoordinator: ObservableObject {
             }
             #endif
             if status != .success {
-                lastError = "File transfer: \(status.displayName)"
+                fileTransferErrorFileName = name
+                fileTransferError = "Transfer failed (\(status.displayName))."
+            } else {
+                fileTransferError = nil
+                fileTransferErrorFileName = nil
             }
+        case .fileError(let name, let message):
+            uploadProgress = nil
+            fileTransferErrorFileName = name
+            fileTransferError = message
         case .activeApplication(let bundleID):
             onActiveApplicationChanged(bundleID)
         case .displayMetrics(let payload):
+            permissionReportTimeoutTask?.cancel()
+            permissionReportTimeoutTask = nil
             hostDisplaySize = CGSize(
                 width: max(payload.displayWidth, 1),
                 height: max(payload.displayHeight, 1)
             )
             hostDisplayCount = max(payload.displayCount, 1)
             availableDisplays = payload.displays
-            isHostAccessibilityTrusted = payload.isAccessibilityTrusted
+            hostPermissionStatus = payload.isAccessibilityTrusted ? .trusted : .denied
 
             var synced = payload.effectiveMapping
             synced.tabletAspectRatio = canvasAspectRatio
@@ -394,8 +842,9 @@ final class SessionCoordinator: ObservableObject {
             defer { isApplyingRemoteMapping = false }
 
             activeAreaMapping = synced
-            if payload.isUserOverrideFromMac || (activeProfile.bundleIdentifier == "*" && changed) {
-                if activeProfile.bundleIdentifier == "*" {
+            let overridesArea = activeProfile.effectiveOverrides.areaMapping
+            if payload.isUserOverrideFromMac || (!overridesArea && changed) {
+                if !overridesArea {
                     baseAreaMapping = synced
                     if let data = try? JSONEncoder().encode(synced) {
                         defaults.set(data, forKey: Self.baseAreaMappingKey)
@@ -411,10 +860,108 @@ final class SessionCoordinator: ObservableObject {
             if payload.isUserOverrideFromMac || changed {
                 triggerMappingHighlight(for: synced)
             }
+        case .gestureCatalog(let payload):
+            macGestureCatalog = payload.actions
+            let now = Date()
+            lastGestureCatalogSync = now
+            if let data = try? JSONEncoder().encode(payload.actions) {
+                defaults.set(data, forKey: Self.cachedCatalogKey)
+            }
+            defaults.set(now, forKey: Self.cachedCatalogSyncKey)
+        case .runningApps(let payload):
+            macRunningApps = payload.apps
+            if let front = payload.frontmostBundleIdentifier, !front.isEmpty, activeAppBundleID != front {
+                onActiveApplicationChanged(front)
+            }
         case .error(let message):
             lastError = message
+            lastConnectionDiagnostic = message
         }
     }
+
+    private func schedulePermissionReportTimeout() {
+        permissionReportTimeoutTask?.cancel()
+        permissionReportTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self else { return }
+            if self.connectionState == .active && self.hostPermissionStatus == .checking {
+                self.hostPermissionStatus = .reportTimedOut
+            }
+        }
+    }
+
+    private func scheduleReconnectEscalation() {
+        reconnectEscalationTask?.cancel()
+        reconnectEscalationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled, let self else { return }
+            if self.connectionState == .reconnecting {
+                self.isReconnectTimedOut = true
+            }
+        }
+    }
+
+    #if DEBUG
+    func applyOfflinePreviewState(_ raw: String) {
+        offlinePreviewIgnoreStoredProfile = (raw.lowercased() == "unpaired")
+        switch raw.lowercased() {
+        case "unpaired":
+            hasCompletedWorkingSession = false
+            pendingPairingName = nil
+            lastKnownPeerName = nil
+            peerName = nil
+            lastProtocolErrorCode = nil
+            connectionState = .disconnected
+            hostPermissionStatus = .unknown
+        case "checking_permissions":
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = "Mac Studio"
+            lastProtocolErrorCode = nil
+            connectionState = .active
+            hostPermissionStatus = .checking
+        case "accessibility_denied":
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = "Mac Studio"
+            lastProtocolErrorCode = nil
+            connectionState = .active
+            hostPermissionStatus = .denied
+        case "reconnecting":
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = nil
+            lastProtocolErrorCode = nil
+            connectionState = .reconnecting
+            hostPermissionStatus = .unknown
+        case "host_busy":
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = nil
+            lastProtocolErrorCode = .hostBusy
+            connectionState = .disconnected
+            hostPermissionStatus = .unknown
+        case "pairing_required":
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = nil
+            lastProtocolErrorCode = .pairingRequired
+            connectionState = .disconnected
+            hostPermissionStatus = .unknown
+        default: // "connected"
+            hasCompletedWorkingSession = true
+            lastKnownPeerName = "Mac Studio"
+            peerName = "Mac Studio"
+            activeTransportRoute = .wifi
+            telemetryWindowStart = Date()
+            lastProtocolErrorCode = nil
+            connectionState = .active
+            hostPermissionStatus = .trusted
+            latencyMilliseconds = 3.2
+            udpLatencyMilliseconds = 1.8
+        }
+    }
+    #endif
 
     #if DEBUG
     private func runAutoSmokeIfNeeded() {
@@ -438,9 +985,21 @@ final class SessionCoordinator: ObservableObject {
     }
     #endif
 
+    func setStylusStrokeActive(_ active: Bool) {
+        isStylusStrokeActive = active
+        if !active && pendingProfileSyncAfterStroke {
+            pendingProfileSyncAfterStroke = false
+            applyEffectiveProfile(announceDelta: true)
+        }
+    }
+
     func onActiveApplicationChanged(_ bundleID: String) {
         self.activeAppBundleID = bundleID
-        applyEffectiveProfile()
+        if isStylusStrokeActive {
+            pendingProfileSyncAfterStroke = true
+            return
+        }
+        applyEffectiveProfile(announceDelta: true)
     }
 
     func saveProfile(_ profile: Profile) {
@@ -452,6 +1011,7 @@ final class SessionCoordinator: ObservableObject {
     func deleteProfile(bundleIdentifier: String) {
         guard bundleIdentifier != "*" else { return }
         profileStore.removeProfile(bundleIdentifier: bundleIdentifier)
+        ExpressKeysStore.shared.removeProfileOverride(for: bundleIdentifier)
         if lockedProfileBundleID == bundleIdentifier {
             setLockedProfile(nil)
         }
@@ -464,6 +1024,7 @@ final class SessionCoordinator: ObservableObject {
         lockedProfileBundleID = nil
         defaults.removeObject(forKey: Self.profileStoreKey)
         defaults.removeObject(forKey: Self.lockedProfileKey)
+        ExpressKeysStore.shared.pruneOverrides(keepingBundleIDs: Set(profileStore.profiles.map(\.bundleIdentifier)))
         applyEffectiveProfile()
     }
 
@@ -502,8 +1063,72 @@ final class SessionCoordinator: ObservableObject {
     }
 
     var activeTabletNormalizedRect: CGRect {
-        let bounds = CGRect(origin: .zero, size: hostDisplaySize)
+        let bounds = resolvedTargetDisplayBounds(for: activeAreaMapping)
         return activeAreaMapping.activeTabletRect(for: bounds)
+    }
+
+    func resolvedTargetDisplayBounds(for mapping: AreaMappingConfiguration) -> CGRect {
+        switch mapping.screenScope {
+        case .allDisplays:
+            if !availableDisplays.isEmpty {
+                var union = CGRect.null
+                for d in availableDisplays {
+                    let rect = d.frame.cgRect
+                    if rect.width > 0 && rect.height > 0 {
+                        union = union.isNull ? rect : union.union(rect)
+                    }
+                }
+                if !union.isNull && union.width > 0 && union.height > 0 {
+                    return union
+                }
+            }
+            return CGRect(origin: .zero, size: hostDisplaySize)
+        case .specificDisplay:
+            if let id = mapping.targetDisplayID,
+               let match = availableDisplays.first(where: { $0.displayID == id }) {
+                return match.frame.cgRect
+            }
+            if let main = availableDisplays.first(where: { $0.isMain }) {
+                return main.frame.cgRect
+            }
+            return CGRect(origin: .zero, size: hostDisplaySize)
+        case .mainDisplay:
+            if let main = availableDisplays.first(where: { $0.isMain }) {
+                return main.frame.cgRect
+            }
+            return CGRect(origin: .zero, size: hostDisplaySize)
+        }
+    }
+
+    func commitAreaMappingDraft(
+        _ committed: AreaMappingConfiguration,
+        targetProfileBundleID: String
+    ) {
+        var next = committed
+        next.tabletAspectRatio = canvasAspectRatio
+        if targetProfileBundleID == "*" {
+            baseAreaMapping = next
+            if let data = try? JSONEncoder().encode(next) {
+                defaults.set(data, forKey: Self.baseAreaMappingKey)
+            }
+            if activeProfile.bundleIdentifier == "*" {
+                activeAreaMapping = next
+                sendEffectiveAreaMapping()
+                triggerMappingHighlight(for: next)
+            }
+        } else if var profile = profileStore.profiles.first(where: { $0.bundleIdentifier == targetProfileBundleID }) {
+            profile.areaMapping = next
+            profileStore.setProfile(profile)
+            persistProfileStore()
+            if activeProfile.bundleIdentifier == targetProfileBundleID {
+                activeProfile = profile
+                activeAreaMapping = next
+                sendEffectiveAreaMapping()
+                triggerMappingHighlight(for: next)
+            }
+        } else {
+            updateActiveAreaMapping { $0 = next }
+        }
     }
 
     func updateCanvasAspectRatio(_ ratio: Double) {
@@ -522,7 +1147,7 @@ final class SessionCoordinator: ObservableObject {
     }
 
     func updateActiveAreaMapping(_ mutate: (inout AreaMappingConfiguration) -> Void) {
-        if activeProfile.bundleIdentifier == "*" {
+        if !activeProfile.effectiveOverrides.areaMapping {
             var next = baseAreaMapping
             mutate(&next)
             next.tabletAspectRatio = canvasAspectRatio
@@ -568,15 +1193,61 @@ final class SessionCoordinator: ObservableObject {
         mappingHighlightTrigger &+= 1
     }
 
+    func effectivePressureCurve(for profile: Profile) -> PressureCurveConfiguration {
+        profile.effectiveOverrides.pressureCurve
+            ? profile.pressureCurve
+            : PencilSettingsStore.shared.settings.pressureCurveConfig
+    }
+
+    func effectiveAreaMapping(for profile: Profile) -> AreaMappingConfiguration {
+        profile.effectiveOverrides.areaMapping ? profile.areaMapping : baseAreaMapping
+    }
+
+    func effectivePencilGestures(for profile: Profile, global: PencilGestureBindings) -> PencilGestureBindings {
+        let overrides = profile.effectiveOverrides
+        return PencilGestureBindings(
+            squeezeAction: overrides.pencilSqueeze ? profile.pencilGestures.squeezeAction : global.squeezeAction,
+            doubleTapAction: overrides.pencilDoubleTap ? profile.pencilGestures.doubleTapAction : global.doubleTapAction
+        )
+    }
+
+    func restoreInheritedField(_ domain: ProfileOverrideDomain, for bundleIdentifier: String) {
+        guard bundleIdentifier != "*",
+              var profile = profileStore.profiles.first(where: { $0.bundleIdentifier == bundleIdentifier }) else {
+            return
+        }
+        var flags = profile.effectiveOverrides
+        switch domain {
+        case .pressureCurve:
+            flags.pressureCurve = false
+            profile.pressureCurve = PencilSettingsStore.shared.settings.pressureCurveConfig
+        case .areaMapping:
+            flags.areaMapping = false
+            profile.areaMapping = baseAreaMapping
+        case .pencilSqueeze:
+            flags.pencilSqueeze = false
+        case .pencilDoubleTap:
+            flags.pencilDoubleTap = false
+        }
+        profile.overrides = flags
+        saveProfile(profile)
+    }
+
     private func sendEffectiveAreaMapping() {
         guard !isApplyingRemoteMapping else { return }
-        var payload = activeProfile.bundleIdentifier == "*" ? baseAreaMapping : activeProfile.areaMapping
+        var payload = activeProfile.effectiveOverrides.areaMapping ? activeProfile.areaMapping : baseAreaMapping
         payload.tabletAspectRatio = canvasAspectRatio
         activeAreaMapping = payload
         TCPFileClient.shared.sendAreaMappingUpdate(payload)
     }
 
-    private func applyEffectiveProfile() {
+    private func applyEffectiveProfile(announceDelta: Bool = false) {
+        let previousProfile = activeProfile
+        let prevPressure = effectivePressureCurve(for: previousProfile)
+        let prevArea = effectiveAreaMapping(for: previousProfile)
+        let prevSqueeze = previousProfile.effectiveOverrides.pencilSqueeze ? previousProfile.pencilGestures.squeezeAction : nil
+        let prevDoubleTap = previousProfile.effectiveOverrides.pencilDoubleTap ? previousProfile.pencilGestures.doubleTapAction : nil
+
         let matched: Profile
         if let lockedID = lockedProfileBundleID,
            let locked = profileStore.profiles.first(where: { $0.bundleIdentifier == lockedID }) {
@@ -588,19 +1259,51 @@ final class SessionCoordinator: ObservableObject {
         }
 
         activeProfile = matched
+        let nextOverrides = matched.effectiveOverrides
 
-        if matched.bundleIdentifier == "*" {
-            PencilSettingsStore.shared.profilePressureCurveOverride = nil
-            var payload = baseAreaMapping
-            payload.tabletAspectRatio = canvasAspectRatio
-            activeAreaMapping = payload
-            TCPFileClient.shared.sendAreaMappingUpdate(payload)
-        } else {
-            PencilSettingsStore.shared.profilePressureCurveOverride = matched.pressureCurve
-            var payload = matched.areaMapping
-            payload.tabletAspectRatio = canvasAspectRatio
-            activeAreaMapping = payload
-            TCPFileClient.shared.sendAreaMappingUpdate(payload)
+        PencilSettingsStore.shared.profilePressureCurveOverride = nextOverrides.pressureCurve ? matched.pressureCurve : nil
+
+        var payload = nextOverrides.areaMapping ? matched.areaMapping : baseAreaMapping
+        payload.tabletAspectRatio = canvasAspectRatio
+        activeAreaMapping = payload
+        TCPFileClient.shared.sendAreaMappingUpdate(payload)
+
+        if announceDelta && matched.bundleIdentifier != previousProfile.bundleIdentifier {
+            let nextPressure = effectivePressureCurve(for: matched)
+            let nextArea = effectiveAreaMapping(for: matched)
+            let nextSqueeze = nextOverrides.pencilSqueeze ? matched.pencilGestures.squeezeAction : nil
+            let nextDoubleTap = nextOverrides.pencilDoubleTap ? matched.pencilGestures.doubleTapAction : nil
+
+            var changes: [String] = []
+            if nextPressure != prevPressure {
+                changes.append("Pressure: \(nextPressure.preset.title)")
+            }
+            if nextSqueeze != prevSqueeze {
+                if let action = nextSqueeze {
+                    changes.append("Squeeze: \(ActionDisplayFormatter.describe(action))")
+                } else {
+                    changes.append("Squeeze: Global")
+                }
+            }
+            if nextDoubleTap != prevDoubleTap {
+                if let action = nextDoubleTap {
+                    changes.append("Double-tap: \(ActionDisplayFormatter.describe(action))")
+                } else {
+                    changes.append("Double-tap: Global")
+                }
+            }
+            if nextArea != prevArea {
+                changes.append("Area updated")
+            }
+            if !changes.isEmpty {
+                profileDeltaMessage = "\(matched.name) · " + changes.prefix(2).joined(separator: " · ")
+                profileDeltaClearTask?.cancel()
+                profileDeltaClearTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2.8))
+                    guard !Task.isCancelled else { return }
+                    self?.profileDeltaMessage = nil
+                }
+            }
         }
     }
 }

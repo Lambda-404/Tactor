@@ -211,6 +211,7 @@ final class EventInjector: @unchecked Sendable {
         isLeftMouseDown ||
         isRightMouseDown ||
         isStylusDown ||
+        isStylusInProximity ||
         isSpacebarHeld ||
         (currentModifiers & ModifierMask.allKeyboard.rawValue) != 0 ||
         !keyboardDown.isEmpty
@@ -296,7 +297,8 @@ final class EventInjector: @unchecked Sendable {
         }
     }
 
-    /// Releases Space, mouse buttons, held modifiers, and all tracked keyboard keys.
+    /// Releases Space, mouse buttons, stylus state, and all tracked keyboard keys
+    /// without synthesizing unpressed modifier keyUps that could disrupt physical Mac keys.
     func releaseAll() {
         stateLock.withLock {
             if isDryRun {
@@ -306,18 +308,6 @@ final class EventInjector: @unchecked Sendable {
             if isSpacebarHeld {
                 isSpacebarHeld = false
                 postKey(CGKeyCode(VPadKeycode.space), flags: [], down: false)
-            }
-            if (currentModifiers & ModifierMask.command.rawValue) != 0 {
-                postKey(CGKeyCode(VPadKeycode.command), flags: [], down: false)
-            }
-            if (currentModifiers & ModifierMask.shift.rawValue) != 0 {
-                postKey(CGKeyCode(VPadKeycode.shift), flags: [], down: false)
-            }
-            if (currentModifiers & ModifierMask.option.rawValue) != 0 {
-                postKey(CGKeyCode(VPadKeycode.option), flags: [], down: false)
-            }
-            if (currentModifiers & ModifierMask.control.rawValue) != 0 {
-                postKey(CGKeyCode(VPadKeycode.control), flags: [], down: false)
             }
             currentModifiers = 0
 
@@ -332,7 +322,16 @@ final class EventInjector: @unchecked Sendable {
             }
             if isStylusDown {
                 isStylusDown = false
-                postMouse(.leftMouseUp, at: location, button: .left, flags: [])
+                let endPacket = VPadPacket.stylusStroke(
+                    x: 0,
+                    y: 0,
+                    pressure: 0,
+                    tiltX: 0,
+                    tiltY: 0,
+                    rollAngle: 0,
+                    phase: .ended
+                )
+                postTabletMouse(.leftMouseUp, at: location, button: .left, packet: endPacket, flags: [])
             }
             if isStylusInProximity {
                 isStylusInProximity = false

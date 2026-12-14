@@ -7,87 +7,285 @@ import VPadProtocol
 struct PairingView: View {
     private static let usbHostSentinel = "usb"
 
-    @State private var addresses: [String] = []
-    @State private var selectedHost: String = ""
+    private let isPreview: Bool
+
+    @ObservedObject private var hostStatus = HostStatus.shared
+    @State private var addresses: [String]
+    @State private var selectedHost: String
     @State private var qrImage: NSImage?
+    @State private var expiresAtDate: Date
+    @State private var showConnectionDetails = false
+    @State private var forceShowQRWhileConnected = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dismiss) private var dismiss
+
+    init() {
+        self.isPreview = false
+        _addresses = State(initialValue: [])
+        _selectedHost = State(initialValue: "")
+        _qrImage = State(initialValue: nil)
+        _expiresAtDate = State(initialValue: .distantPast)
+    }
+
+    init(
+        previewAddresses: [String],
+        selectedHost: String,
+        previewIdentity: IdentityKey = IdentityKey()
+    ) {
+        self.isPreview = true
+        _addresses = State(initialValue: previewAddresses)
+        _selectedHost = State(initialValue: selectedHost)
+        if selectedHost.isEmpty {
+            _qrImage = State(initialValue: nil)
+            _expiresAtDate = State(initialValue: .distantPast)
+        } else {
+            let built = Self.buildQRCode(
+                for: selectedHost,
+                hostIdentity: previewIdentity,
+                token: Data("preview-token".utf8),
+                expiresAt: Date().timeIntervalSince1970 + 300
+            )
+            _qrImage = State(initialValue: built.image)
+            _expiresAtDate = State(initialValue: built.expiresAt)
+        }
+    }
+
+    private var palette: MacPalette {
+        MacPalette.resolved(for: colorScheme, contrast: colorSchemeContrast)
+    }
 
     var body: some View {
-        VStack(spacing: 18) {
-            Text("Pair iPad")
-                .font(.system(size: 24, weight: .bold, design: .rounded))
+        ZStack {
+            palette.canvasChassis.ignoresSafeArea()
 
-            Text("On the iPad: Settings → Connection → Scan Mac QR")
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(.secondary)
-
-            if let qrImage {
-                Image(nsImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 260, height: 260)
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 18).fill(.white))
+            if !isPreview && hostStatus.isConnected && !forceShowQRWhileConnected {
+                connectedConfirmationView
+                    .padding(28)
             } else {
-                ProgressView()
-                    .frame(width: 260, height: 260)
+                qrPairingContent
             }
-
-            VStack(spacing: 4) {
-                Text("Mac: \(Host.current().localizedName ?? "Mac")")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                Text("Address: \(displayAddress(selectedHost))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Text("TCP 8889 · UDP 8888 · Mutual Ed25519 Auth & AES-GCM")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Text("Code expires in 5 minutes")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.secondary)
-            }
-
-            if addresses.count > 1 {
-                Picker("Address", selection: $selectedHost) {
-                    ForEach(addresses, id: \.self) { host in
-                        Text(displayAddress(host)).tag(host)
-                    }
-                }
-                .pickerStyle(.inline)
-                .onChange(of: selectedHost) { _, _ in rebuild() }
-            }
-
-            Button("Refresh") {
+        }
+        .frame(minWidth: 420, minHeight: 600)
+        .onAppear {
+            if !isPreview {
                 load()
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 13, weight: .medium))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
         }
-        .padding(28)
-        .frame(minWidth: 380, minHeight: 560)
-        .onAppear { load() }
+        .onChange(of: selectedHost) { _, _ in
+            if !isPreview {
+                rebuild()
+            }
+        }
+    }
+
+    private var connectedConfirmationView: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(palette.statusSuccess)
+
+            VStack(spacing: 6) {
+                Text("Paired & Connected")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(palette.inkPrimary)
+
+                Text("\(hostStatus.peerDescription ?? "iPad") is connected via \(hostStatus.activeRouteLabel ?? "Wi-Fi").")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            HStack(spacing: 10) {
+                Button("Pair Another iPad") {
+                    forceShowQRWhileConnected = true
+                    load()
+                }
+                .buttonStyle(MacChipButtonStyle())
+
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(MacPrimaryButtonStyle(cornerRadius: 10))
+            }
+        }
+    }
+
+    private var qrPairingContent: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let remaining = Int(expiresAtDate.timeIntervalSince(timeline.date).rounded(.down))
+            let isExpired = remaining <= 0
+
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Text(Host.current().localizedName ?? "This Mac")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(palette.inkPrimary)
+
+                    Text("On iPad, open Tactor and tap Scan pairing code.")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.inkSecondary)
+                        .multilineTextAlignment(.center)
+
+                    MacStatusPill(
+                        title: isExpired
+                            ? "Code expired"
+                            : String(format: "Expires in %d:%02d", remaining / 60, remaining % 60),
+                        kind: isExpired ? .warning : .pending
+                    )
+                    .padding(.top, 2)
+                }
+
+                // High-contrast QR plate with generous intact quiet zone (#FFFFFF background).
+                let qrPlateShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+                ZStack {
+                    if isExpired {
+                        VStack(spacing: 12) {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 38, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Text("Pairing code expired")
+                                .font(.headline)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("Generate a fresh code before scanning.")
+                                .font(.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                            Button {
+                                load()
+                            } label: {
+                                Label("Generate New Code", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(MacPrimaryButtonStyle(cornerRadius: 10))
+                        }
+                        .frame(width: 232, height: 232)
+                    } else if let qrImage {
+                        Image(nsImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 232, height: 232)
+                            .accessibilityLabel("Pairing QR code for \(Host.current().localizedName ?? "Mac")")
+                    } else {
+                        ProgressView()
+                            .frame(width: 232, height: 232)
+                    }
+                }
+                .padding(22)
+                .background(
+                    qrPlateShape
+                        .fill(isExpired ? palette.surfaceElevated : Color.white)
+                        .overlay(
+                            qrPlateShape
+                                .strokeBorder(
+                                    isExpired ? palette.statusWarning.opacity(0.6) : palette.boundaryStrong,
+                                    lineWidth: 1.5
+                                )
+                        )
+                )
+
+                if !addresses.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(addresses, id: \.self) { host in
+                            Button(shortRouteChipLabel(host)) {
+                                selectedHost = host
+                            }
+                            .buttonStyle(MacChipButtonStyle(isSelected: selectedHost == host))
+                        }
+                    }
+                }
+
+                if !isExpired {
+                    Button {
+                        load()
+                    } label: {
+                        Label("Refresh Pairing Code", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(MacChipButtonStyle())
+                }
+
+                MacStudioCard(cornerRadius: 12) {
+                    DisclosureGroup("Connection Details", isExpanded: $showConnectionDetails) {
+                        VStack(spacing: 6) {
+                            telemetryLine(label: "Mac", value: Host.current().localizedName ?? "Mac")
+                            telemetryLine(label: "Address", value: displayAddress(selectedHost), monospaced: true)
+                            telemetryLine(label: "Ports", value: "TCP 8889 · UDP 8888", monospaced: true)
+                        }
+                        .padding(.top, 8)
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private func shortRouteChipLabel(_ host: String) -> String {
+        if host == Self.usbHostSentinel {
+            return "Use USB Cable"
+        }
+        if host.hasPrefix("169.254.") {
+            return "USB Link-Local"
+        }
+        return "Wi-Fi"
+    }
+
+    private func telemetryLine(label: String, value: String, monospaced: Bool = false) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+            Text(value)
+                .font(
+                    monospaced
+                        ? .system(size: 11.5, weight: .semibold, design: .monospaced)
+                        : .system(size: 12, weight: .semibold)
+                )
+                .foregroundStyle(palette.inkPrimary)
+        }
     }
 
     private func load() {
-        addresses = localIPv4Addresses()
+        addresses = Self.localIPv4Addresses()
         if !addresses.contains(selectedHost) {
             selectedHost = addresses.first ?? ""
+        } else {
+            rebuild()
         }
-        rebuild()
     }
 
     private func rebuild() {
         guard !selectedHost.isEmpty else {
             qrImage = nil
+            expiresAtDate = .distantPast
             return
         }
+        let built = Self.buildQRCode(for: selectedHost)
+        expiresAtDate = built.expiresAt
+        qrImage = built.image
+    }
+
+    private static func buildQRCode(for host: String) -> (image: NSImage?, expiresAt: Date) {
         let hostIdentity = HostIdentity.current()
         let (token, expiresAt) = PairingTokenManager.shared.generateToken(expiresIn: 300)
+        return buildQRCode(
+            for: host,
+            hostIdentity: hostIdentity,
+            token: token,
+            expiresAt: expiresAt
+        )
+    }
+
+    private static func buildQRCode(
+        for host: String,
+        hostIdentity: IdentityKey,
+        token: Data,
+        expiresAt: TimeInterval
+    ) -> (image: NSImage?, expiresAt: Date) {
         let payload = PairingPayloadV2(
             version: 2,
-            host: selectedHost,
+            host: host,
             name: Host.current().localizedName ?? "Mac",
             tcpPort: VPadConstants.tcpPort,
             udpPort: VPadConstants.udpPort,
@@ -96,14 +294,10 @@ struct PairingView: View {
             expiresAt: expiresAt
         )
         let string = payload.encodeToURLString()
-        guard let image = makeQRCode(string) else {
-            qrImage = nil
-            return
-        }
-        qrImage = image
+        return (makeQRCode(string), Date(timeIntervalSince1970: expiresAt))
     }
 
-    private func makeQRCode(_ string: String) -> NSImage? {
+    private static func makeQRCode(_ string: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
@@ -121,7 +315,17 @@ struct PairingView: View {
         return host.isEmpty ? "no address" : host
     }
 
-    private func localIPv4Addresses() -> [String] {
+    private func shortRouteLabel(_ host: String) -> String {
+        if host == Self.usbHostSentinel {
+            return "USB Cable"
+        }
+        if host.hasPrefix("169.254.") {
+            return "USB Link-Local"
+        }
+        return "Wi-Fi · \(host)"
+    }
+
+    private static func localIPv4Addresses() -> [String] {
         var regular: [String] = []
         var linkLocal: [String] = []
         var ifaddr: UnsafeMutablePointer<ifaddrs>?

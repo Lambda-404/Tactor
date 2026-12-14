@@ -20,12 +20,16 @@ Thank you for contributing to Tactor! This document outlines development guideli
 The root `Makefile` provides standard targets:
 
 ```bash
-make test             # Run VPadProtocol unit test suite
-make build            # Regenerate project and build MacHost Release bundle into build/
-make run-dev          # Run MacHost in dev mode (uploads staged in build/tactor_uploads)
-make ipad-build       # Build iPadClient for iOS Simulator
-make ipad-device-build# Compile-check iPadClient for generic iOS device
-make clean            # Clean build artifacts and /tmp caches
+make test              # Run VPadProtocol and MacHostTests unit test suites
+make build             # Regenerate project and build MacHost Release bundle into build/
+make run               # Launch staged Tactor.app (uploads in ~/Downloads)
+make run-dev           # Run MacHost in dev mode (uploads staged in build/tactor_uploads)
+make inspector         # Build and run the Tablet Event Inspector tool
+make latency-bench     # Build and run Tools/latency-bench --self-test
+make ipad-build        # Build iPadClient for iOS Simulator
+make ipad-device-build # Compile-check iPadClient for generic iOS device
+make package-dmg       # Package build/Tactor.dmg with SHA-256 checksum
+make clean             # Clean build artifacts and /tmp caches
 ```
 
 ---

@@ -4,25 +4,29 @@ This document contains testing instructions, "What to Test" bullet points for ex
 
 ---
 
-## 1. TestFlight "What to Test" Notes (Version 2.0.0)
+## 1. TestFlight "What to Test" Notes (Version 1.5.0)
 
-Welcome to the Tactor 2.0.0 beta! This update brings our completely rewritten low-latency input engine, end-to-end encryption, and full Apple Pencil Pro gesture support.
+Welcome to the Tactor 1.5.0 beta! This release introduces the redesigned focused workspace, guided Mac onboarding, unified cross-device availability states, dedicated Area Mapping and Pressure Curve editors, per-app profile overrides, and live Mac gesture/app catalog synchronization.
 
 ### What to Test:
-1. **Apple Pencil Pro Gestures**:
-   - **Squeeze**: Squeeze the barrel near the tip. Verify the Radial Palette HUD pops up with crisp haptic feedback.
-   - **Barrel Roll**: Rotate the pencil while hovering or drawing in supported apps (e.g. Photoshop or Krita). Confirm the brush cursor rotates smoothly.
-   - **Double-Tap**: Double tap the side of the pencil to switch tools (Eraser/Brush) or trigger custom actions.
-2. **Pressure Response & Stabilization**:
-   - Open **Settings → Pencil Feel** and test the live pressure curve preview with presets (Natural, Soft, Hard).
-   - Draw fine lines at 0%, 50%, and 100% stabilization.
-3. **USB-C vs. Wi-Fi Connectivity**:
-   - Connect via direct USB-C cable. Confirm the status pill switches to `Cable` with ~1.4 ms RTT.
-   - Disconnect cable and test wireless Bonjour auto-discovery or QR code pairing.
-4. **Multi-Touch Trackpad & Guided Access**:
-   - Triple-click the top button to enter Guided Access. Test 1- to 5-finger native gestures (point, scroll, drag, Mission Control).
+1. **Onboarding & Unified Connection States**:
+   - Launch on an unpaired iPad to verify the **Connect your Mac** flow (`Scan pairing code`, `Use USB Cable`, and `Other connection options`).
+   - Verify live state recovery banners when macOS Accessibility permission is disabled (`Allow control on <Mac>`) or when the connection drops (`Reconnecting…`).
+2. **Apple Pencil Pro Gestures & Pressure Curve Editor**:
+   - **Squeeze**: Squeeze the barrel near the tip. Verify the Radial Palette HUD pops up with crisp haptic feedback (or triggers your configured custom shortcut/tool).
+   - **Barrel Roll**: Rotate the pencil while hovering or drawing in supported apps (e.g., Photoshop or Krita). Confirm the brush cursor rotates smoothly.
+   - **Double-Tap**: Double tap the side of the pencil to switch tools or trigger custom actions.
+   - Open **Settings → Pencil → Open Pressure Curve Editor** and test the local stroke comparison pad alongside presets (`Natural`, `Soft`, `Hard`, `Custom`).
+3. **Bidirectional Area Mapping & Corner Test**:
+   - Open **Settings → Area Mapping → Edit Area Mapping…** and drag/resize the active iPad sensing region or Mac target display region, toggle **Force Proportions (1:1)**, and test **Corner & Center Verification** (`TL`, `TR`, `Center`, `BL`, `BR`).
+4. **USB-C vs. Wi-Fi Connectivity**:
+   - Connect via direct USB-C cable and confirm the status capsule displays `USB` with ~1.4–1.8 ms RTT.
+   - Disconnect the cable and test wireless Bonjour auto-discovery or QR code pairing.
+5. **Multi-Touch Trackpad, Software Keyboard & Guided Access**:
+   - Tap **Keyboard** in the top bar and verify the workspace pauses touch/stylus input while keeping the slim modifier & Function Keys accessory bar active above the software keyboard.
+   - Triple-click the Top/Power button to enter Guided Access and test 1- to 5-finger native gestures (point, scroll, drag, Mission Control).
 
-Please report any input dropped frames, disconnection issues, or latency regressions via TestFlight feedback!
+Please report any dropped inputs, disconnection issues, or latency regressions via TestFlight feedback!
 
 ---
 

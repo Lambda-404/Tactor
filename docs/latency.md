@@ -1,4 +1,4 @@
-# Latency Measurement & Benchmark (§3.5)
+# Latency Measurement & Benchmark
 
 This document specifies how Tactor measures network and input latency, the exact definitions used across documentation, and how to run `Tools/latency-bench`.
 
@@ -14,13 +14,13 @@ In remote input devices, "latency" often conflates transport transmission time w
         ▼  iPad Digitizer Scan (120Hz: ~8.3ms, 240Hz: ~4.2ms)
 [UIKit Touch Callback]
         │
-        ▼  Zero-copy VPadPacket serialization + ChaCha20-Poly1305 seal (<0.1ms)
+        ▼  Zero-copy VPadPacket serialization + AES-GCM-256 seal (<0.1ms)
 [UDP / USB Socket Out]
         │
         ▼  Transport One-Way Delay (RTT / 2) (~0.2ms - 1.5ms)
 [MacHost UDPServer]
         │
-        ▼  ChaCha20-Poly1305 open + CGEventPost injection (<0.1ms)
+        ▼  AES-GCM-256 open + CGEventPost injection (<0.1ms)
 [macOS WindowServer / Target App]
         │
         ▼  Compositor Frame & Display Scanout (60Hz: ~16.6ms, 120Hz: ~8.3ms)
@@ -103,7 +103,7 @@ Or invoke the binary directly with custom parameters:
 ./build/latency-bench --self-test --count 200 --interval 5.0
 ```
 
-To run against a remote MacHost instance:
+To run against a remote MacHost instance (using a pairing QR URL for mutual authentication):
 ```bash
-./build/latency-bench --host 192.168.1.50 --udp-port 21420 --count 500
+./build/latency-bench --host 192.168.1.50 --udp-port 8888 --tcp-port 8889 --pairing-url "vpad://pair?..." --count 500
 ```
